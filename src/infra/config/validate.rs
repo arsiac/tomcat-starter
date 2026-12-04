@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use super::loader::ConfigRepo;
 
 /// 配置问题。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ConfigIssue {
     /// 问题所在文件。
     pub file: String,

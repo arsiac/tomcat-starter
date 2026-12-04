@@ -1,0 +1,611 @@
+//! 命令执行逻辑。
+
+use std::io::IsTerminal;
+use std::path::PathBuf;
+
+use inquire::{Confirm, MultiSelect, Select};
+
+use crate::cli::render::{render_one, render_rows, OutputMode};
+use crate::infra::config::{
+    load, save_global, save_projects, save_registry, ConfigRepo, ConfigSource,
+};
+use crate::usecase::{
+    add_item, add_jdk, add_project, add_tomcat, bind_jdk, bind_tomcat, config_path, config_sample,
+    default_jdk, default_tomcat, detect_jdks_usecase, detect_tomcats_usecase, disable_project,
+    edit_project, enable_project, jdk_info, list_items, list_jdks, list_projects, list_tomcats,
+    remove_item, remove_jdk, remove_project, remove_tomcat, show_config, show_project,
+    validate_config, UsecaseError,
+};
+
+use super::{Command, ConfigCommand, ItemCommand, JdkCommand, ProjectCommand, TomcatCommand};
+
+/// 显示环境概览。
+pub fn overview(mode: OutputMode) {
+    let source = match ConfigSource::discover() {
+        Ok(source) => source,
+        Err(error) => {
+            eprintln!("{error}");
+            return;
+        }
+    };
+    let repo = match load(&source) {
+        Ok(repo) => repo,
+        Err(error) => {
+            eprintln!("{error}");
+            return;
+        }
+    };
+    let cache = crate::infra::paths::cache_dir().ok();
+    if mode == OutputMode::Json {
+        let summary = serde_json::json!({
+            "config": source.global,
+            "cache": cache,
+            "projects": repo.projects.len(),
+            "jdks": repo.registry.jdk.len(),
+            "tomcats": repo.registry.tomcat.len(),
+        });
+        println!("{}", serde_json::to_string_pretty(&summary).expect("概览应可序列化"));
+        return;
+    }
+    println!("TMS {}", env!("CARGO_PKG_VERSION"));
+    println!("配置:   {}", source.global.display());
+    println!(
+        "缓存:   {}",
+        cache
+            .map(|dir| dir.display().to_string())
+            .unwrap_or_else(|| "未知".into())
+    );
+    println!("项目:   {} 个", repo.projects.len());
+    println!("JDK:    {} 个注册", repo.registry.jdk.len());
+    println!("Tomcat: {} 个注册", repo.registry.tomcat.len());
+    println!();
+    println!("提示: tms project list 查看项目 · tms config validate 校验配置");
+}
+
+/// 分发顶层命令。
+pub fn dispatch(
+    command: Command,
+    mode: OutputMode,
+    config: Option<PathBuf>,
+    yes: bool,
+) -> i32 {
+    let source = match config {
+        Some(path) => ConfigSource::from_file(path),
+        None => match ConfigSource::discover() {
+            Ok(source) => source,
+            Err(error) => {
+                eprintln!("{error}");
+                return 1;
+            }
+        },
+    };
+
+    match command {
+        Command::Init => init(&source, yes),
+        Command::Config { action } => config_command(action, &source, mode),
+        Command::Project { action } => project_command(action, &source, mode, yes),
+        Command::Jdk { action } => jdk_command(action, &source, mode, yes),
+        Command::Tomcat { action } => tomcat_command(action, &source, mode, yes),
+    }
+}
+
+/// 引导式初始化配置目录。
+fn init(source: &ConfigSource, yes: bool) -> i32 {
+    let files = [&source.global, &source.registry, &source.projects];
+    let existing: Vec<&PathBuf> = files.iter().filter(|path| path.exists()).copied().collect();
+    if !existing.is_empty() && !yes {
+        match Confirm::new("配置文件已存在，是否覆盖？")
+            .with_default(false)
+            .prompt()
+        {
+            Ok(true) => {}
+            Ok(false) => {
+                println!("已取消");
+                return 0;
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                return 1;
+            }
+        }
+    }
+
+    let repo = match load(source) {
+        Ok(repo) => repo,
+        Err(error) => {
+            eprintln!("{error}");
+            return 1;
+        }
+    };
+    if let Err(error) = save_global(&repo).and_then(|_| save_registry(&repo)).and_then(|_| save_projects(&repo)) {
+        eprintln!("{error}");
+        return 1;
+    }
+    println!("配置已初始化: {}", source.dir.display());
+    0
+}
+
+/// 分发配置命令。
+fn config_command(action: ConfigCommand, source: &ConfigSource, mode: OutputMode) -> i32 {
+    match action {
+        ConfigCommand::Sample => {
+            print!("{}", config_sample());
+            0
+        }
+        ConfigCommand::Path => {
+            println!("{}", config_path(source).display());
+            0
+        }
+        ConfigCommand::Validate | ConfigCommand::Show => {
+            let repo = match load(source) {
+                Ok(repo) => repo,
+                Err(error) => {
+                    eprintln!("{error}");
+                    return 3;
+                }
+            };
+            match action {
+                ConfigCommand::Validate => {
+                    let issues = validate_config(&repo);
+                    render_rows(&issues, &["文件", "问题"], mode);
+                    if issues.is_empty() {
+                        0
+                    } else {
+                        3
+                    }
+                }
+                _ => {
+                    let summary = show_config(&repo);
+                    println!("{}", serde_json::to_string_pretty(&summary).expect("配置应可序列化"));
+                    0
+                }
+            }
+        }
+    }
+}
+
+/// 加载配置，失败时打印错误。
+fn load_repo(source: &ConfigSource) -> Result<ConfigRepo, i32> {
+    match load(source) {
+        Ok(repo) => Ok(repo),
+        Err(error) => {
+            eprintln!("{error}");
+            Err(3)
+        }
+    }
+}
+
+/// 保存全部配置，失败时打印错误。
+fn save_all(repo: &ConfigRepo) -> Result<(), i32> {
+    save_global(repo)
+        .and_then(|_| save_registry(repo))
+        .and_then(|_| save_projects(repo))
+        .map_err(|error| {
+            eprintln!("{error}");
+            1
+        })
+}
+
+/// 输出用例错误。
+fn report(error: UsecaseError) -> i32 {
+    eprintln!("{error}");
+    match error {
+        UsecaseError::NotFound(_) => 4,
+        UsecaseError::Invalid(_) => 2,
+        _ => 1,
+    }
+}
+
+/// 分发项目命令。
+fn project_command(action: ProjectCommand, source: &ConfigSource, mode: OutputMode, yes: bool) -> i32 {
+    let mut repo = match load_repo(source) {
+        Ok(repo) => repo,
+        Err(code) => return code,
+    };
+    match action {
+        ProjectCommand::List => {
+            let projects = list_projects(&repo);
+            render_rows(&projects, &["名称", "状态", "JDK", "Tomcat", "子项数"], mode);
+            0
+        }
+        ProjectCommand::Show { name } => match show_project(&repo, &name) {
+            Ok(project) => {
+                render_one(&project, &["名称", "状态", "JDK", "Tomcat", "子项数"], mode);
+                0
+            }
+            Err(error) => report(error),
+        },
+        ProjectCommand::Add { name, jdk, tomcat } => {
+            if let Err(error) = add_project(&mut repo, name.clone()) {
+                return report(error);
+            }
+            let jdk = jdk.or_else(|| {
+                prompt_choice(
+                    "选择 JDK",
+                    list_jdks(&repo).iter().map(|entry| entry.name.clone()).collect(),
+                )
+            });
+            let tomcat = tomcat.or_else(|| {
+                prompt_choice(
+                    "选择 Tomcat",
+                    list_tomcats(&repo).iter().map(|entry| entry.name.clone()).collect(),
+                )
+            });
+            if let Some(jdk) = jdk {
+                match bind_jdk(&mut repo, &jdk, &name) {
+                    Ok(()) => {}
+                    Err(error) => return report(error),
+                }
+            }
+            if let Some(tomcat) = tomcat {
+                match bind_tomcat(&mut repo, &tomcat, &name) {
+                    Ok(()) => {}
+                    Err(error) => return report(error),
+                }
+            }
+            match save_all(&repo) {
+                Ok(()) => {
+                    if !yes {
+                        println!("已添加项目 {name}");
+                    }
+                    0
+                }
+                Err(code) => code,
+            }
+        }
+        ProjectCommand::Remove { name } => {
+            if !yes && !confirm(&format!("确认删除项目 {name}？")) {
+                return 0;
+            }
+            match remove_project(&mut repo, &name).and_then(|_| save_all(&repo).map_err(|c| UsecaseError::Config(c.to_string()))) {
+                Ok(()) => {
+                    println!("已删除项目 {name}");
+                    0
+                }
+                Err(error) => report(error),
+            }
+        }
+        ProjectCommand::Enable { name } => set_enabled(&mut repo, &name, true),
+        ProjectCommand::Disable { name } => set_enabled(&mut repo, &name, false),
+        ProjectCommand::Edit { name } => match edit_project(&repo, &name) {
+            Ok(path) => open_editor(&path),
+            Err(error) => report(error),
+        },
+        ProjectCommand::Item { action } => item_command(action, &mut repo, mode, yes),
+    }
+}
+
+/// 设置项目启用状态并保存。
+fn set_enabled(repo: &mut ConfigRepo, name: &str, enabled: bool) -> i32 {
+    let result = if enabled {
+        enable_project(repo, name)
+    } else {
+        disable_project(repo, name)
+    };
+    match result.and_then(|_| save_all(repo).map_err(|code| UsecaseError::Config(code.to_string()))) {
+        Ok(()) => {
+            println!("项目 {name} 已{}", if enabled { "启用" } else { "禁用" });
+            0
+        }
+        Err(error) => report(error),
+    }
+}
+
+/// 分发子项命令。
+fn item_command(
+    action: ItemCommand,
+    repo: &mut ConfigRepo,
+    mode: OutputMode,
+    _yes: bool,
+) -> i32 {
+    match action {
+        ItemCommand::List { project } => match list_items(repo, &project) {
+            Ok(items) => {
+                render_rows(&items, &["名称", "部署源", "Context 路径", "热部署"], mode);
+                0
+            }
+            Err(error) => report(error),
+        },
+        ItemCommand::Add {
+            project,
+            name,
+            doc_base,
+            context_path,
+            reloadable,
+        } => {
+            let entry = crate::infra::config::ItemEntry {
+                name,
+                doc_base,
+                context_path,
+                reloadable,
+            };
+            match add_item(repo, &project, entry).and_then(|_| {
+                save_all(repo).map_err(|code| UsecaseError::Config(code.to_string()))
+            }) {
+                Ok(()) => {
+                    println!("已添加子项");
+                    0
+                }
+                Err(error) => report(error),
+            }
+        }
+        ItemCommand::Remove { project, name } => {
+            match remove_item(repo, &project, &name).and_then(|_| {
+                save_all(repo).map_err(|code| UsecaseError::Config(code.to_string()))
+            }) {
+                Ok(()) => {
+                    println!("已删除子项 {name}");
+                    0
+                }
+                Err(error) => report(error),
+            }
+        }
+    }
+}
+
+/// 分发 JDK 命令。
+fn jdk_command(action: JdkCommand, source: &ConfigSource, mode: OutputMode, yes: bool) -> i32 {
+    let mut repo = match load_repo(source) {
+        Ok(repo) => repo,
+        Err(code) => return code,
+    };
+    match action {
+        JdkCommand::List => {
+            render_rows(&list_jdks(&repo), &["名称", "路径", "版本", "架构"], mode);
+            0
+        }
+        JdkCommand::Info { name } => match jdk_info(&repo, &name) {
+            Ok(jdk) => {
+                render_one(&jdk, &["名称", "路径", "版本", "架构"], mode);
+                0
+            }
+            Err(error) => report(error),
+        },
+        JdkCommand::Add { name, path } => {
+            let entry = crate::infra::config::JdkEntry {
+                name,
+                path,
+                version: None,
+                arch: None,
+            };
+            match add_jdk(&mut repo, entry).and_then(|_| {
+                save_all(&repo).map_err(|code| UsecaseError::Config(code.to_string()))
+            }) {
+                Ok(()) => {
+                    println!("已注册 JDK");
+                    0
+                }
+                Err(error) => report(error),
+            }
+        }
+        JdkCommand::Remove { name } => {
+            if !yes && !confirm(&format!("确认删除 JDK {name}？")) {
+                return 0;
+            }
+            match remove_jdk(&mut repo, &name).and_then(|_| {
+                save_all(&repo).map_err(|code| UsecaseError::Config(code.to_string()))
+            }) {
+                Ok(()) => {
+                    println!("已删除 JDK {name}");
+                    0
+                }
+                Err(error) => report(error),
+            }
+        }
+        JdkCommand::Default { name } => {
+            match default_jdk(&mut repo, &name).and_then(|_| {
+                save_all(&repo).map_err(|code| UsecaseError::Config(code.to_string()))
+            }) {
+                Ok(()) => {
+                    println!("默认 JDK 已设为 {name}");
+                    0
+                }
+                Err(error) => report(error),
+            }
+        }
+        JdkCommand::Bind { name, project } => {
+            match bind_jdk(&mut repo, &name, &project).and_then(|_| {
+                save_all(&repo).map_err(|code| UsecaseError::Config(code.to_string()))
+            }) {
+                Ok(()) => {
+                    println!("已将 JDK {name} 绑定到项目 {project}");
+                    0
+                }
+                Err(error) => report(error),
+            }
+        }
+        JdkCommand::Detect => {
+            let candidates = detect_jdks_usecase();
+            if candidates.is_empty() {
+                println!("未探测到 JDK");
+                return 0;
+            }
+            let options: Vec<String> = candidates
+                .iter()
+                .map(|jdk| format!("{} @ {}", jdk.name, jdk.path.display()))
+                .collect();
+            let chosen = if std::io::stdin().is_terminal() {
+                match MultiSelect::new("选择要注册的 JDK", options.clone()).prompt() {
+                    Ok(chosen) => chosen,
+                    Err(error) => {
+                        eprintln!("{error}");
+                        return 1;
+                    }
+                }
+            } else {
+                options.clone()
+            };
+            let mut added = 0;
+            for (index, jdk) in candidates.iter().enumerate() {
+                if chosen.contains(&options[index]) && add_jdk(&mut repo, jdk.clone()).is_ok() {
+                    added += 1;
+                }
+            }
+            if let Err(code) = save_all(&repo) {
+                return code;
+            }
+            println!("已注册 {added} 个 JDK");
+            0
+        }
+    }
+}
+
+/// 分发 Tomcat 命令。
+fn tomcat_command(action: TomcatCommand, source: &ConfigSource, mode: OutputMode, yes: bool) -> i32 {
+    let mut repo = match load_repo(source) {
+        Ok(repo) => repo,
+        Err(code) => return code,
+    };
+    match action {
+        TomcatCommand::List => {
+            render_rows(&list_tomcats(&repo), &["名称", "路径", "版本"], mode);
+            0
+        }
+        TomcatCommand::Info { name } => match crate::usecase::list_tomcat_info(&repo, &name) {
+            Ok(tomcat) => {
+                render_one(&tomcat, &["名称", "路径", "版本"], mode);
+                0
+            }
+            Err(error) => report(error),
+        },
+        TomcatCommand::Add { name, path } => {
+            let entry = crate::infra::config::TomcatEntry {
+                name,
+                path,
+                version: None,
+            };
+            match add_tomcat(&mut repo, entry).and_then(|_| {
+                save_all(&repo).map_err(|code| UsecaseError::Config(code.to_string()))
+            }) {
+                Ok(()) => {
+                    println!("已注册 Tomcat");
+                    0
+                }
+                Err(error) => report(error),
+            }
+        }
+        TomcatCommand::Remove { name } => {
+            if !yes && !confirm(&format!("确认删除 Tomcat {name}？")) {
+                return 0;
+            }
+            match remove_tomcat(&mut repo, &name).and_then(|_| {
+                save_all(&repo).map_err(|code| UsecaseError::Config(code.to_string()))
+            }) {
+                Ok(()) => {
+                    println!("已删除 Tomcat {name}");
+                    0
+                }
+                Err(error) => report(error),
+            }
+        }
+        TomcatCommand::Default { name } => {
+            match default_tomcat(&mut repo, &name).and_then(|_| {
+                save_all(&repo).map_err(|code| UsecaseError::Config(code.to_string()))
+            }) {
+                Ok(()) => {
+                    println!("默认 Tomcat 已设为 {name}");
+                    0
+                }
+                Err(error) => report(error),
+            }
+        }
+        TomcatCommand::Bind { name, project } => {
+            match bind_tomcat(&mut repo, &name, &project).and_then(|_| {
+                save_all(&repo).map_err(|code| UsecaseError::Config(code.to_string()))
+            }) {
+                Ok(()) => {
+                    println!("已将 Tomcat {name} 绑定到项目 {project}");
+                    0
+                }
+                Err(error) => report(error),
+            }
+        }
+        TomcatCommand::Ports { name } => match crate::usecase::tomcat_ports(&repo, &name) {
+            Ok(ports) => {
+                render_rows(&ports, &["类型", "端口"], mode);
+                0
+            }
+            Err(error) => report(error),
+        },
+        TomcatCommand::Detect => {
+            let candidates = detect_tomcats_usecase();
+            if candidates.is_empty() {
+                println!("未探测到 Tomcat");
+                return 0;
+            }
+            let options: Vec<String> = candidates
+                .iter()
+                .map(|tomcat| format!("{} @ {}", tomcat.name, tomcat.path.display()))
+                .collect();
+            let chosen = if std::io::stdin().is_terminal() {
+                match MultiSelect::new("选择要注册的 Tomcat", options.clone()).prompt() {
+                    Ok(chosen) => chosen,
+                    Err(error) => {
+                        eprintln!("{error}");
+                        return 1;
+                    }
+                }
+            } else {
+                options.clone()
+            };
+            let mut added = 0;
+            for (index, tomcat) in candidates.iter().enumerate() {
+                if chosen.contains(&options[index]) && add_tomcat(&mut repo, tomcat.clone()).is_ok() {
+                    added += 1;
+                }
+            }
+            if let Err(code) = save_all(&repo) {
+                return code;
+            }
+            println!("已注册 {added} 个 Tomcat");
+            0
+        }
+    }
+}
+
+/// 在交互终端中从候选项中选择，非交互环境返回 None。
+fn prompt_choice(message: &str, options: Vec<String>) -> Option<String> {
+    if options.is_empty() || !std::io::stdin().is_terminal() {
+        return None;
+    }
+    let mut choices = vec!["（不绑定）".to_string()];
+    choices.extend(options);
+    match Select::new(message, choices).prompt() {
+        Ok(choice) if choice != "（不绑定）" => Some(choice),
+        Ok(_) => None,
+        Err(error) => {
+            eprintln!("{error}");
+            None
+        }
+    }
+}
+
+/// 显示确认提示。
+fn confirm(message: &str) -> bool {
+    if !std::io::stdin().is_terminal() {
+        return true;
+    }
+    match Confirm::new(message).with_default(false).prompt() {
+        Ok(result) => result,
+        Err(error) => {
+            eprintln!("{error}");
+            false
+        }
+    }
+}
+
+/// 用 $EDITOR 打开文件。
+fn open_editor(path: &PathBuf) -> i32 {
+    let editor = std::env::var("EDITOR").unwrap_or_else(|_| "vi".into());
+    match std::process::Command::new(editor).arg(path).status() {
+        Ok(status) if status.success() => 0,
+        Ok(status) => {
+            eprintln!("编辑器退出码: {status}");
+            1
+        }
+        Err(error) => {
+            eprintln!("无法启动编辑器: {error}");
+            1
+        }
+    }
+}

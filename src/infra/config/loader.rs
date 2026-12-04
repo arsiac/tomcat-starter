@@ -27,12 +27,11 @@ pub struct ConfigSource {
 }
 
 impl ConfigSource {
-    /// 按 XDG 规范发现默认配置路径。
+    /// 按构建模式发现默认配置路径。
+    ///
+    /// release 使用 XDG 配置目录，debug 使用项目内 .dev/config。
     pub fn discover() -> Result<Self, ConfigError> {
-        let dir = dirs::config_dir()
-            .ok_or(ConfigError::NoConfigDir)?
-            .join("tms");
-        Ok(Self::from_dir(dir))
+        Ok(Self::from_dir(crate::infra::paths::config_dir()?))
     }
 
     /// 从自定义配置文件路径构造来源。
@@ -76,6 +75,8 @@ pub struct ConfigRepo {
     pub projects: Vec<crate::infra::config::ProjectEntry>,
     /// 配置来源路径。
     pub source: ConfigSource,
+    /// 各项目文件及其原始条目，用于写回定位。
+    pub project_files: Vec<(PathBuf, Vec<crate::infra::config::ProjectEntry>)>,
 }
 
 /// 加载全部配置文件。
@@ -85,6 +86,7 @@ pub fn load(source: &ConfigSource) -> Result<ConfigRepo, ConfigError> {
     let global: GlobalConfig = read_toml_or_default(&source.global)?;
     let registry: RegistryConfig = read_toml_or_default(&source.registry)?;
     let mut projects: ProjectsConfig = read_toml_or_default(&source.projects)?;
+    let mut project_files = vec![(source.projects.clone(), projects.projects.clone())];
 
     if source.projects_d.is_dir() {
         let entries = fs::read_dir(&source.projects_d).map_err(|e| ConfigError::Read {
@@ -98,6 +100,7 @@ pub fn load(source: &ConfigSource) -> Result<ConfigRepo, ConfigError> {
         files.sort();
         for file in files {
             let extra: ProjectsConfig = read_toml(&file)?;
+            project_files.push((file.clone(), extra.projects.clone()));
             for project in extra.projects {
                 if let Some(existing) = projects.projects.iter_mut().find(|p| p.name == project.name) {
                     *existing = project;
@@ -113,6 +116,7 @@ pub fn load(source: &ConfigSource) -> Result<ConfigRepo, ConfigError> {
         registry,
         projects: projects.projects,
         source: source.clone(),
+        project_files,
     })
 }
 
