@@ -169,7 +169,7 @@ fn launch(
     };
     workspace::write_instance(&instance).map_err(io_error)?;
 
-    let mut child = process::spawn(plan, workspace).map_err(io_error)?;
+    let mut child = process::spawn(plan, workspace, plan.options.background).map_err(io_error)?;
     instance.process = Some(child.id());
     instance.status = InstanceStatus::Running;
     workspace::write_instance(&instance).map_err(io_error)?;
@@ -195,27 +195,12 @@ fn io_error(error: io::Error) -> UsecaseError {
     UsecaseError::Config(error.to_string())
 }
 
-/// 检测项目是否已有存活实例。
-#[cfg(unix)]
-fn process_alive(pid: u32) -> bool {
-    std::path::Path::new(&format!("/proc/{pid}")).exists()
-}
-
-/// 检测项目是否已有存活实例。
-#[cfg(windows)]
-fn process_alive(pid: u32) -> bool {
-    std::process::Command::new("tasklist")
-        .args(["/FI", &format!("PID eq {pid}")])
-        .output()
-        .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains(&pid.to_string()))
-}
-
 /// 确保项目没有正在运行的实例。
 fn ensure_not_running(workspace: &std::path::Path) -> Result<(), UsecaseError> {
     let Some(state) = workspace::read_instance(workspace).map_err(io_error)? else {
         return Ok(());
     };
-    if state.pid.is_some_and(process_alive) {
+    if state.pid.is_some_and(process::alive) {
         return Err(UsecaseError::AlreadyExists(format!(
             "项目 {} 已有运行实例",
             state.project

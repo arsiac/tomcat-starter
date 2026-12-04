@@ -126,3 +126,33 @@ impl TableRow for crate::usecase::PortInfo {
         vec![self.kind.clone(), self.port.to_string()]
     }
 }
+
+impl TableRow for crate::usecase::InstanceView {
+    /// 返回实例状态行。
+    fn cells(&self) -> Vec<String> {
+        vec![
+            self.project.clone(),
+            self.pid.map(|pid| pid.to_string()).unwrap_or_else(|| "-".into()),
+            self.items.join(", "),
+            self.ports.http.to_string(),
+            self.status.clone(),
+        ]
+    }
+}
+
+impl TableRow for crate::usecase::CheckResult {
+    /// 返回诊断结果行。
+    fn cells(&self) -> Vec<String> {
+        vec![self.name.clone(), self.status.clone(), self.message.clone()]
+    }
+}
+
+impl TableRow for crate::usecase::CleanResult {
+    /// 返回清理结果行。
+    fn cells(&self) -> Vec<String> {
+        vec![
+            self.path.clone(),
+            if self.removed { "是" } else { "预览" }.into(),
+        ]
+    }
+}

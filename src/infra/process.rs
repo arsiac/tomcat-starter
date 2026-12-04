@@ -10,19 +10,76 @@ use crate::domain::{RunPlan, PortSet};
 use super::{platform, tomcat};
 
 /// 启动 catalina 子进程。
-pub fn spawn(plan: &RunPlan, workspace: &Path) -> io::Result<Child> {
+///
+/// detached 为 true 时创建新进程组，使后台实例脱离父终端。
+pub fn spawn(plan: &RunPlan, workspace: &Path, detached: bool) -> io::Result<Child> {
     let script = platform::catalina_script(&plan.runtime.tomcat_home);
     let env = tomcat::build_env(plan, workspace);
-    Command::new(script)
-        .current_dir(workspace)
-        .envs(env)
-        .arg("run")
-        .spawn()
+    let mut command = Command::new(script);
+    command.current_dir(workspace).envs(env).arg("run");
+    if detached {
+        detach(&mut command);
+    }
+    command.spawn()
+}
+
+/// 配置命令脱离当前进程组。
+#[cfg(unix)]
+fn detach(command: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    command.process_group(0);
+}
+
+/// 配置命令脱离当前进程组。
+#[cfg(windows)]
+fn detach(command: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    const DETACHED_PROCESS: u32 = 0x00000008;
+    command.creation_flags(DETACHED_PROCESS);
 }
 
 /// 等待子进程退出。
 pub fn wait(child: &mut Child) -> io::Result<ExitStatus> {
     child.wait()
+}
+
+/// 终止指定 pid 的进程。
+#[cfg(unix)]
+pub fn terminate(pid: u32) -> io::Result<()> {
+    let status = Command::new("kill").arg(pid.to_string()).status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!("终止进程 {pid} 失败")))
+    }
+}
+
+/// 终止指定 pid 的进程。
+#[cfg(windows)]
+pub fn terminate(pid: u32) -> io::Result<()> {
+    let status = Command::new("taskkill")
+        .args(["/PID", &pid.to_string(), "/F"])
+        .status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!("终止进程 {pid} 失败")))
+    }
+}
+
+/// 检查进程是否存活。
+#[cfg(unix)]
+pub fn alive(pid: u32) -> bool {
+    std::path::Path::new(&format!("/proc/{pid}")).exists()
+}
+
+/// 检查进程是否存活。
+#[cfg(windows)]
+pub fn alive(pid: u32) -> bool {
+    Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {pid}")])
+        .output()
+        .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains(&pid.to_string()))
 }
 
 /// 检查端口集合是否全部可用。

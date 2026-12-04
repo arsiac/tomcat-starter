@@ -110,6 +110,12 @@ pub fn write_instance(instance: &Instance) -> io::Result<()> {
     fs::write(&instance.status_file, content)
 }
 
+/// 直接保存实例状态。
+pub fn save_state(workspace: &Path, state: &InstanceState) -> io::Result<()> {
+    let content = toml::to_string_pretty(state).map_err(|error| io::Error::other(error.to_string()))?;
+    fs::write(workspace.join("instance.toml"), content)
+}
+
 /// 删除实例状态文件。
 pub fn remove_instance(workspace: &Path) -> io::Result<()> {
     let status_file = workspace.join("instance.toml");
@@ -117,6 +123,26 @@ pub fn remove_instance(workspace: &Path) -> io::Result<()> {
         fs::remove_file(status_file)?;
     }
     Ok(())
+}
+
+/// 扫描所有项目工作区，返回各自的实例状态。
+pub fn scan_instances() -> io::Result<Vec<(String, InstanceState)>> {
+    let base = cache_dir().map_err(|error| io::Error::other(error.to_string()))?;
+    if !base.exists() {
+        return Ok(Vec::new());
+    }
+    let mut result = Vec::new();
+    for entry in fs::read_dir(base)? {
+        let entry = entry?;
+        if !entry.path().is_dir() {
+            continue;
+        }
+        let project = entry.file_name().to_string_lossy().into_owned();
+        if let Some(state) = read_instance(&entry.path())? {
+            result.push((project, state));
+        }
+    }
+    Ok(result)
 }
 
 /// 读取指定项目的工作区状态。

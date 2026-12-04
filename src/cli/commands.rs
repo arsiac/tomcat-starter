@@ -89,6 +89,16 @@ pub fn dispatch(
         Command::Project { action } => project_command(action, &source, mode, yes),
         Command::Jdk { action } => jdk_command(action, &source, mode, yes),
         Command::Tomcat { action } => tomcat_command(action, &source, mode, yes),
+        Command::Stop { project } => stop_command(project),
+        Command::Status => status_command(mode),
+        Command::Logs { project, follow } => logs_command(project, follow),
+        Command::Clean {
+            project,
+            all,
+            dry_run,
+        } => clean_command(project, all, dry_run, mode, yes),
+        Command::Doctor => doctor_command(&source, mode),
+        Command::Completion { shell } => completion_command(shell),
         Command::Run {
             project,
             all,
@@ -113,6 +123,118 @@ pub fn dispatch(
             mode,
         ),
     }
+}
+
+/// 停止运行实例。
+fn stop_command(project: Option<String>) -> i32 {
+    let Some(project) = project.or_else(|| {
+        prompt_choice(
+            "选择要停止的项目",
+            crate::usecase::list_instances()
+                .unwrap_or_default()
+                .iter()
+                .map(|instance| instance.project.clone())
+                .collect(),
+        )
+    }) else {
+        eprintln!("未指定项目");
+        return 2;
+    };
+    match crate::usecase::stop(&project) {
+        Ok(()) => {
+            println!("已停止项目 {project}");
+            0
+        }
+        Err(error) => report(error),
+    }
+}
+
+/// 查看运行实例状态。
+fn status_command(mode: OutputMode) -> i32 {
+    match crate::usecase::list_instances() {
+        Ok(instances) => {
+            render_rows(
+                &instances,
+                &["项目", "PID", "子项", "HTTP", "状态"],
+                mode,
+            );
+            0
+        }
+        Err(error) => report(error),
+    }
+}
+
+/// 查看日志。
+fn logs_command(project: Option<String>, follow: bool) -> i32 {
+    let Some(project) = project.or_else(|| {
+        prompt_choice(
+            "选择项目",
+            crate::usecase::list_instances()
+                .unwrap_or_default()
+                .iter()
+                .map(|instance| instance.project.clone())
+                .collect(),
+        )
+    }) else {
+        eprintln!("未指定项目");
+        return 2;
+    };
+    match crate::usecase::logs(&project, follow) {
+        Ok(()) => 0,
+        Err(error) => report(error),
+    }
+}
+
+/// 清理缓存目录。
+fn clean_command(
+    project: Option<String>,
+    all: bool,
+    dry_run: bool,
+    mode: OutputMode,
+    yes: bool,
+) -> i32 {
+    let target = if all { None } else { project.as_deref() };
+    if target.is_none() && !all {
+        eprintln!("请指定项目或使用 -a 清理全部");
+        return 2;
+    }
+    if all && !yes && !confirm("确认清理全部缓存？") {
+        return 0;
+    }
+    match crate::usecase::clean(target, dry_run) {
+        Ok(results) => {
+            render_rows(&results, &["路径", "已清理"], mode);
+            0
+        }
+        Err(error) => report(error),
+    }
+}
+
+/// 环境诊断。
+fn doctor_command(source: &ConfigSource, mode: OutputMode) -> i32 {
+    let repo = match load_repo(source) {
+        Ok(repo) => repo,
+        Err(code) => return code,
+    };
+    match crate::usecase::doctor(&repo) {
+        Ok(results) => {
+            render_rows(&results, &["检查项", "状态", "说明"], mode);
+            if results.iter().all(|item| item.status == "OK") {
+                0
+            } else {
+                3
+            }
+        }
+        Err(error) => report(error),
+    }
+}
+
+/// 生成 shell 补全脚本。
+fn completion_command(shell: clap_complete::Shell) -> i32 {
+    use clap::CommandFactory;
+    let mut command = crate::cli::Cli::command();
+    clap_complete::generate(shell, &mut command, "tms", &mut std::io::stdout());
+    0
 }
 
 /// 启动项目。

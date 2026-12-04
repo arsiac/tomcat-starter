@@ -68,6 +68,39 @@ pub enum Command {
         #[command(subcommand)]
         action: TomcatCommand,
     },
+    /// 停止运行实例。
+    Stop {
+        /// 项目名称。
+        project: Option<String>,
+    },
+    /// 查看运行实例状态。
+    Status,
+    /// 查看日志。
+    Logs {
+        /// 项目名称。
+        project: Option<String>,
+        /// 实时跟随。
+        #[arg(short, long)]
+        follow: bool,
+    },
+    /// 清理缓存目录。
+    Clean {
+        /// 项目名称，省略则清理全部。
+        project: Option<String>,
+        /// 清理全部缓存。
+        #[arg(short, long)]
+        all: bool,
+        /// 只预览不清理。
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// 环境诊断。
+    Doctor,
+    /// 生成 shell 补全脚本。
+    Completion {
+        /// shell 类型。
+        shell: clap_complete::Shell,
+    },
     /// 启动项目。
     Run {
         /// 项目名称。
