@@ -111,3 +111,44 @@ impl Project {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+
+    /// 验证子项默认 context_path 由名称派生。
+    #[test]
+    fn item_defaults_context_path() {
+        let item = Item::new("web".into(), PathBuf::from("/tmp/web.war"));
+        assert_eq!(item.context_path, "/web");
+        assert!(item.reloadable.is_none());
+    }
+
+    /// 验证目录 doc_base 默认开启热部署，war 默认关闭。
+    #[test]
+    fn reloadable_inferred_from_kind() {
+        let dir = std::env::temp_dir().join(format!("tms-domain-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("目录应可创建");
+        let war_item = Item::new("war".into(), PathBuf::from("/tmp/nonexistent.war"));
+        let dir_item = Item::new("dir".into(), dir.clone());
+        assert_eq!(war_item.kind(), DeployableKind::War);
+        assert!(!war_item.is_reloadable());
+        assert_eq!(dir_item.kind(), DeployableKind::Directory);
+        assert!(dir_item.is_reloadable());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    /// 验证显式 reloadable 配置优先于类型推断。
+    #[test]
+    fn explicit_reloadable_overrides_inference() {
+        let item = Item {
+            name: "war".into(),
+            doc_base: PathBuf::from("/tmp/nonexistent.war"),
+            context_path: "/war".into(),
+            reloadable: Some(true),
+        };
+        assert!(item.is_reloadable());
+    }
+}

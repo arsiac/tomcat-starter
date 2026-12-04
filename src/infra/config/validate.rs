@@ -156,3 +156,40 @@ fn check_reference(
         format!("运行时引用无法解析: {name}（未注册且环境变量 {env_var} 未设置）"),
     ));
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::infra::config::{load, ConfigSource};
+    use std::fs;
+
+    /// 验证校验能汇总端口越界与 context-path 重复问题。
+    #[test]
+    fn validate_reports_multiple_issues() {
+        let dir = env::temp_dir().join(format!("tms-validate-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("目录应可创建");
+        fs::write(
+            dir.join("config.toml"),
+            "[default.ports]\nhttp = 80\nserver = 8005\njpda = 8000\n",
+        )
+        .expect("配置应可写入");
+        let war = dir.join("app.war");
+        fs::write(&war, "").expect("war 应可创建");
+        fs::write(
+            dir.join("projects.toml"),
+            format!(
+                "[[project]]\nname = \"demo\"\n\n[[project.item]]\nname = \"a\"\ndoc_base = \"{}\"\ncontext-path = \"/same\"\n\n[[project.item]]\nname = \"b\"\ndoc_base = \"{}\"\ncontext-path = \"/same\"\n",
+                war.display(),
+                war.display()
+            ),
+        )
+        .expect("配置应可写入");
+
+        let source = ConfigSource::from_dir(dir.clone());
+        let repo = load(&source).expect("配置应可加载");
+        let issues = validate(&repo);
+        assert!(issues.iter().any(|issue| issue.message.contains("端口")));
+        assert!(issues.iter().any(|issue| issue.message.contains("context-path 重复")));
+        fs::remove_dir_all(dir).ok();
+    }
+}

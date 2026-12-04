@@ -54,3 +54,31 @@ pub struct Runtime {
     /// 实例端口集合。
     pub ports: PortSet,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 验证端口范围校验。
+    #[test]
+    fn port_range_validation() {
+        assert!(PortSet::default().is_valid());
+        assert!(!PortSet { http: 80, ..Default::default() }.is_valid());
+        assert!(!PortSet { jpda: 1000, ..Default::default() }.is_valid());
+    }
+
+    /// 验证零值不覆盖、非零值覆盖。
+    #[test]
+    fn merge_keeps_zero_as_absent() {
+        let base = PortSet::default();
+        let override_ports = PortSet {
+            http: 18080,
+            server: 0,
+            jpda: 0,
+        };
+        let merged = base.merge(&override_ports);
+        assert_eq!(merged.http, 18080);
+        assert_eq!(merged.server, 8005);
+        assert_eq!(merged.jpda, 8000);
+    }
+}

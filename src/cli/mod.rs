@@ -312,6 +312,7 @@ pub enum TomcatCommand {
 
 /// 执行解析后的命令。
 pub fn execute(cli: Cli) -> i32 {
+    render::set_color(!cli.no_color && !cli.plain && !cli.json);
     let mode = OutputMode::from_flags(cli.json, cli.plain);
     let Some(command) = cli.command else {
         commands::overview(mode);

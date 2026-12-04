@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use inquire::{Confirm, MultiSelect, Select};
 
-use crate::cli::render::{render_one, render_rows, OutputMode};
+use crate::cli::render::{failure, render_one, render_rows, success, OutputMode};
 use crate::infra::config::{
     load, save_global, save_projects, save_registry, ConfigRepo, ConfigSource, PortConfig,
 };
@@ -137,12 +137,11 @@ fn stop_command(project: Option<String>) -> i32 {
                 .collect(),
         )
     }) else {
-        eprintln!("未指定项目");
-        return 2;
+        return report_missing_project();
     };
     match crate::usecase::stop(&project) {
         Ok(()) => {
-            println!("已停止项目 {project}");
+            println!("{}", success(&format!("已停止项目 {project}")));
             0
         }
         Err(error) => report(error),
@@ -176,8 +175,7 @@ fn logs_command(project: Option<String>, follow: bool) -> i32 {
                 .collect(),
         )
     }) else {
-        eprintln!("未指定项目");
-        return 2;
+        return report_missing_project();
     };
     match crate::usecase::logs(&project, follow) {
         Ok(()) => 0,
@@ -262,8 +260,7 @@ fn run_command(
             list_projects(&repo).iter().map(|entry| entry.name.clone()).collect(),
         )
     }) else {
-        eprintln!("未指定项目");
-        return 2;
+        return report_missing_project();
     };
     let request = RunRequest {
         project,
@@ -315,7 +312,7 @@ fn init(source: &ConfigSource, yes: bool) -> i32 {
         {
             Ok(true) => {}
             Ok(false) => {
-                println!("已取消");
+                println!("{}", success("已取消"));
                 return 0;
             }
             Err(error) => {
@@ -402,11 +399,19 @@ fn save_all(repo: &ConfigRepo) -> Result<(), i32> {
 }
 
 /// 输出用例错误。
+/// 提示缺少项目参数并给出修复建议。
+fn report_missing_project() -> i32 {
+    eprintln!("{}", failure("未指定项目，请提供项目名或使用交互式选择"));
+    2
+}
+
+/// 输出用例错误并返回对应退出码。
 fn report(error: UsecaseError) -> i32 {
-    eprintln!("{error}");
+    eprintln!("{}", failure(&error.to_string()));
     match error {
-        UsecaseError::NotFound(_) => 4,
         UsecaseError::Invalid(_) => 2,
+        UsecaseError::Config(_) => 3,
+        UsecaseError::NotFound(_) => 4,
         _ => 1,
     }
 }
@@ -461,7 +466,7 @@ fn project_command(action: ProjectCommand, source: &ConfigSource, mode: OutputMo
             match save_all(&repo) {
                 Ok(()) => {
                     if !yes {
-                        println!("已添加项目 {name}");
+                        println!("{}", success(&format!("已添加项目 {name}")));
                     }
                     0
                 }
@@ -474,7 +479,7 @@ fn project_command(action: ProjectCommand, source: &ConfigSource, mode: OutputMo
             }
             match remove_project(&mut repo, &name).and_then(|_| save_all(&repo).map_err(|c| UsecaseError::Config(c.to_string()))) {
                 Ok(()) => {
-                    println!("已删除项目 {name}");
+                    println!("{}", success(&format!("已删除项目 {name}")));
                     0
                 }
                 Err(error) => report(error),
@@ -499,7 +504,13 @@ fn set_enabled(repo: &mut ConfigRepo, name: &str, enabled: bool) -> i32 {
     };
     match result.and_then(|_| save_all(repo).map_err(|code| UsecaseError::Config(code.to_string()))) {
         Ok(()) => {
-            println!("项目 {name} 已{}", if enabled { "启用" } else { "禁用" });
+            println!(
+                "{}",
+                success(&format!(
+                    "项目 {name} 已{}",
+                    if enabled { "启用" } else { "禁用" }
+                ))
+            );
             0
         }
         Err(error) => report(error),
@@ -538,7 +549,7 @@ fn item_command(
                 save_all(repo).map_err(|code| UsecaseError::Config(code.to_string()))
             }) {
                 Ok(()) => {
-                    println!("已添加子项");
+                    println!("{}", success("已添加子项"));
                     0
                 }
                 Err(error) => report(error),
@@ -549,7 +560,7 @@ fn item_command(
                 save_all(repo).map_err(|code| UsecaseError::Config(code.to_string()))
             }) {
                 Ok(()) => {
-                    println!("已删除子项 {name}");
+                    println!("{}", success(&format!("已删除子项 {name}")));
                     0
                 }
                 Err(error) => report(error),
@@ -587,7 +598,7 @@ fn jdk_command(action: JdkCommand, source: &ConfigSource, mode: OutputMode, yes:
                 save_all(&repo).map_err(|code| UsecaseError::Config(code.to_string()))
             }) {
                 Ok(()) => {
-                    println!("已注册 JDK");
+                    println!("{}", success("已注册 JDK"));
                     0
                 }
                 Err(error) => report(error),
@@ -601,7 +612,7 @@ fn jdk_command(action: JdkCommand, source: &ConfigSource, mode: OutputMode, yes:
                 save_all(&repo).map_err(|code| UsecaseError::Config(code.to_string()))
             }) {
                 Ok(()) => {
-                    println!("已删除 JDK {name}");
+                    println!("{}", success(&format!("已删除 JDK {name}")));
                     0
                 }
                 Err(error) => report(error),
@@ -612,7 +623,7 @@ fn jdk_command(action: JdkCommand, source: &ConfigSource, mode: OutputMode, yes:
                 save_all(&repo).map_err(|code| UsecaseError::Config(code.to_string()))
             }) {
                 Ok(()) => {
-                    println!("默认 JDK 已设为 {name}");
+                    println!("{}", success(&format!("默认 JDK 已设为 {name}")));
                     0
                 }
                 Err(error) => report(error),
@@ -623,7 +634,10 @@ fn jdk_command(action: JdkCommand, source: &ConfigSource, mode: OutputMode, yes:
                 save_all(&repo).map_err(|code| UsecaseError::Config(code.to_string()))
             }) {
                 Ok(()) => {
-                    println!("已将 JDK {name} 绑定到项目 {project}");
+                    println!(
+                        "{}",
+                        success(&format!("已将 JDK {name} 绑定到项目 {project}"))
+                    );
                     0
                 }
                 Err(error) => report(error),
@@ -659,7 +673,7 @@ fn jdk_command(action: JdkCommand, source: &ConfigSource, mode: OutputMode, yes:
             if let Err(code) = save_all(&repo) {
                 return code;
             }
-            println!("已注册 {added} 个 JDK");
+            println!("{}", success(&format!("已注册 {added} 个 JDK")));
             0
         }
     }
@@ -693,7 +707,7 @@ fn tomcat_command(action: TomcatCommand, source: &ConfigSource, mode: OutputMode
                 save_all(&repo).map_err(|code| UsecaseError::Config(code.to_string()))
             }) {
                 Ok(()) => {
-                    println!("已注册 Tomcat");
+                    println!("{}", success("已注册 Tomcat"));
                     0
                 }
                 Err(error) => report(error),
@@ -707,7 +721,7 @@ fn tomcat_command(action: TomcatCommand, source: &ConfigSource, mode: OutputMode
                 save_all(&repo).map_err(|code| UsecaseError::Config(code.to_string()))
             }) {
                 Ok(()) => {
-                    println!("已删除 Tomcat {name}");
+                    println!("{}", success(&format!("已删除 Tomcat {name}")));
                     0
                 }
                 Err(error) => report(error),
@@ -718,7 +732,7 @@ fn tomcat_command(action: TomcatCommand, source: &ConfigSource, mode: OutputMode
                 save_all(&repo).map_err(|code| UsecaseError::Config(code.to_string()))
             }) {
                 Ok(()) => {
-                    println!("默认 Tomcat 已设为 {name}");
+                    println!("{}", success(&format!("默认 Tomcat 已设为 {name}")));
                     0
                 }
                 Err(error) => report(error),
@@ -729,7 +743,10 @@ fn tomcat_command(action: TomcatCommand, source: &ConfigSource, mode: OutputMode
                 save_all(&repo).map_err(|code| UsecaseError::Config(code.to_string()))
             }) {
                 Ok(()) => {
-                    println!("已将 Tomcat {name} 绑定到项目 {project}");
+                    println!(
+                        "{}",
+                        success(&format!("已将 Tomcat {name} 绑定到项目 {project}"))
+                    );
                     0
                 }
                 Err(error) => report(error),
@@ -772,7 +789,7 @@ fn tomcat_command(action: TomcatCommand, source: &ConfigSource, mode: OutputMode
             if let Err(code) = save_all(&repo) {
                 return code;
             }
-            println!("已注册 {added} 个 Tomcat");
+            println!("{}", success(&format!("已注册 {added} 个 Tomcat")));
             0
         }
     }

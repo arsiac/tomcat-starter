@@ -1,7 +1,41 @@
 //! 输出渲染：表格、JSON 与纯文本。
 
-use comfy_table::{presets::UTF8_FULL, Table};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use comfy_table::{presets::UTF8_FULL, Cell, Color, Table};
+use owo_colors::OwoColorize;
 use serde::Serialize;
+
+/// 全局颜色开关。
+static COLOR_ENABLED: AtomicBool = AtomicBool::new(true);
+
+/// 设置全局颜色开关。
+pub fn set_color(enabled: bool) {
+    COLOR_ENABLED.store(enabled, Ordering::Relaxed);
+}
+
+/// 返回颜色是否启用。
+pub fn color_enabled() -> bool {
+    COLOR_ENABLED.load(Ordering::Relaxed)
+}
+
+/// 为成功消息着色。
+pub fn success(message: &str) -> String {
+    if color_enabled() {
+        message.green().to_string()
+    } else {
+        message.to_string()
+    }
+}
+
+/// 为失败消息着色。
+pub fn failure(message: &str) -> String {
+    if color_enabled() {
+        message.red().to_string()
+    } else {
+        message.to_string()
+    }
+}
 
 /// 输出模式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,7 +72,14 @@ pub fn render_rows<T: Serialize + TableRow>(rows: &[T], headers: &[&str], mode: 
         OutputMode::Table => {
             let mut table = Table::new();
             table.load_style(UTF8_FULL);
-            table.set_header(headers.iter().map(|header| (*header).to_string()));
+            table.set_header(headers.iter().map(|header| {
+                let cell = Cell::new(*header);
+                if color_enabled() {
+                    cell.fg(Color::Cyan)
+                } else {
+                    cell
+                }
+            }));
             for row in rows {
                 table.add_row(row.cells());
             }
