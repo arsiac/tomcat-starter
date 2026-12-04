@@ -68,6 +68,35 @@ pub enum Command {
         #[command(subcommand)]
         action: TomcatCommand,
     },
+    /// 启动项目。
+    Run {
+        /// 项目名称。
+        project: Option<String>,
+        /// 部署全部子项。
+        #[arg(short, long)]
+        all: bool,
+        /// 部署指定子项，可重复。
+        #[arg(short, long)]
+        item: Vec<String>,
+        /// 启用 JPDA 调试。
+        #[arg(short, long)]
+        debug: bool,
+        /// 后台运行。
+        #[arg(short, long)]
+        background: bool,
+        /// 覆盖 HTTP 端口。
+        #[arg(long)]
+        http_port: Option<u16>,
+        /// 覆盖 Server 端口。
+        #[arg(long)]
+        server_port: Option<u16>,
+        /// 覆盖 JPDA 端口。
+        #[arg(long)]
+        jpda_port: Option<u16>,
+        /// 只预览计划，不落盘不启动。
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 /// 配置操作。

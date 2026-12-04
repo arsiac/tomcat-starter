@@ -2,4 +2,8 @@
 
 pub mod config;
 pub mod paths;
+pub mod platform;
+pub mod process;
 pub mod registry;
+pub mod tomcat;
+pub mod workspace;

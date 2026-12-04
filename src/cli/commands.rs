@@ -7,7 +7,10 @@ use inquire::{Confirm, MultiSelect, Select};
 
 use crate::cli::render::{render_one, render_rows, OutputMode};
 use crate::infra::config::{
-    load, save_global, save_projects, save_registry, ConfigRepo, ConfigSource,
+    load, save_global, save_projects, save_registry, ConfigRepo, ConfigSource, PortConfig,
+};
+use crate::usecase::{
+    build_contexts, execute, resolve, to_view, RunRequest,
 };
 use crate::usecase::{
     add_item, add_jdk, add_project, add_tomcat, bind_jdk, bind_tomcat, config_path, config_sample,
@@ -86,6 +89,96 @@ pub fn dispatch(
         Command::Project { action } => project_command(action, &source, mode, yes),
         Command::Jdk { action } => jdk_command(action, &source, mode, yes),
         Command::Tomcat { action } => tomcat_command(action, &source, mode, yes),
+        Command::Run {
+            project,
+            all,
+            item,
+            debug,
+            background,
+            http_port,
+            server_port,
+            jpda_port,
+            dry_run,
+        } => run_command(
+            &source,
+            project,
+            all,
+            item,
+            debug,
+            background,
+            http_port,
+            server_port,
+            jpda_port,
+            dry_run,
+            mode,
+        ),
+    }
+}
+
+/// 启动项目。
+#[allow(clippy::too_many_arguments)]
+fn run_command(
+    source: &ConfigSource,
+    project: Option<String>,
+    all: bool,
+    item: Vec<String>,
+    debug: bool,
+    background: bool,
+    http_port: Option<u16>,
+    server_port: Option<u16>,
+    jpda_port: Option<u16>,
+    dry_run: bool,
+    mode: OutputMode,
+) -> i32 {
+    let repo = match load_repo(source) {
+        Ok(repo) => repo,
+        Err(code) => return code,
+    };
+    let Some(project) = project.or_else(|| {
+        prompt_choice(
+            "选择项目",
+            list_projects(&repo).iter().map(|entry| entry.name.clone()).collect(),
+        )
+    }) else {
+        eprintln!("未指定项目");
+        return 2;
+    };
+    let request = RunRequest {
+        project,
+        items: item,
+        all,
+        debug,
+        background,
+        ports: if http_port.is_some() || server_port.is_some() || jpda_port.is_some() {
+            Some(PortConfig {
+                http: http_port,
+                server: server_port,
+                jpda: jpda_port,
+            })
+        } else {
+            None
+        },
+    };
+    let plan = match resolve(&repo, &request) {
+        Ok(plan) => plan,
+        Err(error) => return report(error),
+    };
+    let contexts = build_contexts(&plan);
+    let workspace = match crate::infra::workspace::workspace_dir(plan.instance_id()) {
+        Ok(workspace) => workspace,
+        Err(error) => return report(crate::usecase::UsecaseError::Config(error.to_string())),
+    };
+
+    if dry_run {
+        let view = to_view(&plan, &contexts, &workspace);
+        println!("{}", serde_json::to_string_pretty(&view).expect("计划应可序列化"));
+        return 0;
+    }
+
+    let _ = mode;
+    match execute(&plan, &contexts) {
+        Ok(()) => 0,
+        Err(error) => report(error),
     }
 }
 

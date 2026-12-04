@@ -4,6 +4,7 @@ pub mod config;
 pub mod error;
 pub mod project;
 pub mod resource;
+pub mod run;
 
 pub use config::{config_path, config_sample, show_config, validate_config};
 pub use error::UsecaseError;
@@ -16,3 +17,4 @@ pub use resource::{
     detect_tomcats_usecase, jdk_info, list_jdks, list_tomcats, list_tomcat_info, remove_jdk,
     remove_tomcat, tomcat_ports, PortInfo,
 };
+pub use run::{build_contexts, execute, resolve, to_view, RunPlanView, RunRequest};
