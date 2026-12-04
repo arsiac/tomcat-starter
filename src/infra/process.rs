@@ -82,14 +82,32 @@ pub fn alive(pid: u32) -> bool {
         .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains(&pid.to_string()))
 }
 
+/// 检查端口集合是否全部可用，返回所有被占用的端口。
+///
+/// 绑定 0.0.0.0 检测，覆盖 Tomcat 监听所有网卡的场景。
+pub fn check_ports(ports: &PortSet) -> Vec<u16> {
+    [("HTTP", ports.http), ("Server", ports.server), ("JPDA", ports.jpda)]
+        .into_iter()
+        .filter(|(_, port)| *port != 0 && TcpListener::bind(("0.0.0.0", *port)).is_err())
+        .map(|(_, port)| port)
+        .collect()
+}
+
 /// 检查端口集合是否全部可用。
 pub fn ports_available(ports: &PortSet) -> io::Result<()> {
-    for port in [ports.http, ports.server, ports.jpda] {
-        if TcpListener::bind(("127.0.0.1", port)).is_err() {
-            return Err(io::Error::other(format!("端口 {port} 已被占用")));
-        }
+    let occupied = check_ports(ports);
+    if occupied.is_empty() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!(
+            "端口已被占用: {}",
+            occupied
+                .iter()
+                .map(u16::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        )))
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -105,5 +123,30 @@ mod tests {
             jpda: 8000,
         };
         assert!(ports_available(&ports).is_err());
+    }
+
+    /// 验证占用端口可被检测，且报告端口号。
+    #[test]
+    fn occupied_port_detected() {
+        let listener = TcpListener::bind(("0.0.0.0", 0)).expect("端口应可绑定");
+        let port = listener.local_addr().expect("地址应可获取").port();
+        let ports = PortSet {
+            http: port,
+            server: 0,
+            jpda: 0,
+        };
+        let occupied = check_ports(&ports);
+        assert_eq!(occupied, vec![port]);
+    }
+
+    /// 验证零端口被跳过。
+    #[test]
+    fn zero_ports_skipped() {
+        let ports = PortSet {
+            http: 0,
+            server: 0,
+            jpda: 0,
+        };
+        assert!(check_ports(&ports).is_empty());
     }
 }

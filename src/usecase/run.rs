@@ -84,8 +84,17 @@ pub fn resolve(repo: &ConfigRepo, request: &RunRequest) -> Result<RunPlan, Useca
     let workspace = workspace::workspace_dir(&project.name)
         .map_err(|error| UsecaseError::Config(error.to_string()))?;
     ensure_not_running(&workspace)?;
-    process::ports_available(&runtime.ports)
-        .map_err(|error| UsecaseError::Config(error.to_string()))?;
+    let occupied = process::check_ports(&runtime.ports);
+    if !occupied.is_empty() {
+        return Err(UsecaseError::Invalid(format!(
+            "端口已被占用: {}（请先停止占用进程或修改端口）",
+            occupied
+                .iter()
+                .map(u16::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        )));
+    }
 
     Ok(RunPlan {
         project,

@@ -99,16 +99,76 @@ fn resolve_macos_jdk(path: &Path) -> PathBuf {
 
 /// 判断路径是否为 JDK 安装目录。
 fn has_java(home: &Path) -> bool {
-    home.join("bin/java").is_file() || home.join("bin/java.exe").is_file()
+    java_executable(home).is_file()
 }
 
 /// 判断路径是否为 Tomcat 安装目录。
 fn has_catalina(home: &Path) -> bool {
-    home.join("bin/catalina.sh").is_file() || home.join("bin/catalina.bat").is_file()
+    catalina_script(home).is_file()
+}
+
+/// 返回 java 可执行文件路径。
+pub fn java_executable(home: &Path) -> PathBuf {
+    let name = if cfg!(windows) { "java.exe" } else { "java" };
+    home.join("bin").join(name)
+}
+
+/// 返回 catalina 启动脚本路径。
+pub fn catalina_script(home: &Path) -> PathBuf {
+    let name = if cfg!(windows) {
+        "bin/catalina.bat"
+    } else {
+        "bin/catalina.sh"
+    };
+    home.join(name)
+}
+
+/// 校验 JDK 安装，返回错误原因。
+pub fn validate_jdk(home: &Path) -> Result<(), String> {
+    let java = java_executable(home);
+    if !java.is_file() {
+        return Err(format!("缺少 java 可执行文件: {}", java.display()));
+    }
+    if !is_executable(&java) {
+        return Err(format!("java 不可执行: {}", java.display()));
+    }
+    Ok(())
+}
+
+/// 校验 Tomcat 安装，返回错误原因。
+pub fn validate_tomcat(home: &Path) -> Result<(), String> {
+    let script = catalina_script(home);
+    if !script.is_file() {
+        return Err(format!("缺少 catalina 启动脚本: {}", script.display()));
+    }
+    if !is_executable(&script) {
+        return Err(format!("catalina 不可执行: {}", script.display()));
+    }
+    let server_xml = home.join("conf/server.xml");
+    if !server_xml.is_file() {
+        return Err(format!("缺少 server.xml: {}", server_xml.display()));
+    }
+    Ok(())
+}
+
+/// 判断文件是否可执行。
+#[cfg(unix)]
+fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    fs::metadata(path)
+        .map(|meta| meta.permissions().mode() & 0o111 != 0)
+        .unwrap_or(false)
+}
+
+/// 判断文件是否可执行。
+#[cfg(windows)]
+fn is_executable(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe") || ext.eq_ignore_ascii_case("bat"))
 }
 
 /// 执行 java -version 提取版本号。
-fn detect_java_version(home: &Path) -> Option<String> {
+pub fn detect_java_version(home: &Path) -> Option<String> {
     let java = if cfg!(windows) { "java.exe" } else { "java" };
     let output = Command::new(home.join("bin").join(java))
         .arg("-version")
@@ -121,7 +181,7 @@ fn detect_java_version(home: &Path) -> Option<String> {
 }
 
 /// 从释放文件识别架构。
-fn detect_arch(home: &Path) -> Option<String> {
+pub fn detect_arch(home: &Path) -> Option<String> {
     let release = home.join("release");
     let content = fs::read_to_string(release).ok()?;
     content
@@ -131,7 +191,7 @@ fn detect_arch(home: &Path) -> Option<String> {
 }
 
 /// 执行 version 脚本提取 Tomcat 版本。
-fn detect_tomcat_version(home: &Path) -> Option<String> {
+pub fn detect_tomcat_version(home: &Path) -> Option<String> {
     let script = if cfg!(windows) {
         home.join("bin/version.bat")
     } else {
@@ -139,12 +199,21 @@ fn detect_tomcat_version(home: &Path) -> Option<String> {
     };
     if let Ok(output) = Command::new(&script).output() {
         let text = String::from_utf8_lossy(&output.stdout);
+        // 优先匹配 "Server version: Apache Tomcat/9.0.124" 中的版本。
         if let Some(version) = text
             .lines()
-            .find(|line| line.contains("Version:"))
-            .and_then(|line| line.split("Version:").nth(1))
+            .find(|line| line.contains("Apache Tomcat/"))
+            .and_then(|line| line.split("Apache Tomcat/").nth(1))
         {
             return Some(version.trim().to_string());
+        }
+        // 其次匹配 "Server number: 9.0.124.0"。
+        if let Some(version) = text
+            .lines()
+            .find(|line| line.contains("Server number:"))
+            .and_then(|line| line.split("Server number:").nth(1))
+        {
+            return Some(version.split_whitespace().next().unwrap_or("").to_string());
         }
     }
     home.file_name()
@@ -192,6 +261,26 @@ mod tests {
         fs::create_dir_all(&base).expect("目录应可创建");
         assert!(!has_java(&base));
         assert!(!has_catalina(&base));
+        fs::remove_dir_all(base).ok();
+    }
+
+    /// 验证 JDK 校验给出缺失 java 的明确原因。
+    #[test]
+    fn validate_jdk_reports_missing_java() {
+        let base = env::temp_dir().join(format!("tms-jdk-check-{}", std::process::id()));
+        fs::create_dir_all(&base).expect("目录应可创建");
+        let error = validate_jdk(&base).expect_err("空目录应校验失败");
+        assert!(error.contains("java"));
+        fs::remove_dir_all(base).ok();
+    }
+
+    /// 验证 Tomcat 校验列出缺失文件。
+    #[test]
+    fn validate_tomcat_reports_missing_files() {
+        let base = env::temp_dir().join(format!("tms-tomcat-check-{}", std::process::id()));
+        fs::create_dir_all(&base).expect("目录应可创建");
+        let error = validate_tomcat(&base).expect_err("空目录应校验失败");
+        assert!(error.contains("catalina"));
         fs::remove_dir_all(base).ok();
     }
 }

@@ -88,21 +88,70 @@ fn set_enabled(repo: &mut ConfigRepo, name: &str, enabled: bool) -> Result<(), U
     Ok(())
 }
 
-/// 添加子项。
+/// 添加子项，校验部署源与 context-path。
 pub fn add_item(
     repo: &mut ConfigRepo,
     project: &str,
     item: ItemEntry,
 ) -> Result<(), UsecaseError> {
+    validate_doc_base(&item)?;
+    let context_path = item.context_path.as_deref().unwrap_or("");
+    if !context_path.is_empty() && !valid_context_path(context_path) {
+        return Err(UsecaseError::Invalid(format!(
+            "context-path 不合法: {context_path}（须以 / 开头且不含空白）"
+        )));
+    }
+
     let (file_index, entry_index) =
         locate_project(repo, project).ok_or_else(|| UsecaseError::NotFound(project.into()))?;
     let entries = &mut repo.project_files[file_index].1;
     if entries[entry_index].items.iter().any(|i| i.name == item.name) {
         return Err(UsecaseError::AlreadyExists(item.name));
     }
+    let effective = if context_path.is_empty() {
+        format!("/{}", item.name)
+    } else {
+        context_path.to_string()
+    };
+    if entries[entry_index]
+        .items
+        .iter()
+        .any(|i| i.context_path.as_deref().unwrap_or("") == effective)
+    {
+        return Err(UsecaseError::Invalid(format!(
+            "context-path 已存在: {effective}"
+        )));
+    }
+
     entries[entry_index].items.push(item.clone());
     if let Some(entry) = repo.projects.iter_mut().find(|entry| entry.name == project) {
         entry.items.push(item);
+    }
+    Ok(())
+}
+
+/// 校验 context-path 格式。
+fn valid_context_path(path: &str) -> bool {
+    path.starts_with('/') && !path.chars().any(char::is_whitespace)
+}
+
+/// 校验部署源存在且可识别。
+fn validate_doc_base(item: &ItemEntry) -> Result<(), UsecaseError> {
+    if !item.doc_base.exists() {
+        return Err(UsecaseError::MissingFile(item.doc_base.clone()));
+    }
+    if item.doc_base.is_dir() {
+        if !item.doc_base.join("WEB-INF/web.xml").is_file() {
+            return Err(UsecaseError::Invalid(format!(
+                "目录部署源缺少 WEB-INF/web.xml: {}",
+                item.doc_base.display()
+            )));
+        }
+    } else if item.doc_base.extension().is_none_or(|ext| ext != "war") {
+        return Err(UsecaseError::Invalid(format!(
+            "部署源既不是目录也不是 war: {}",
+            item.doc_base.display()
+        )));
     }
     Ok(())
 }

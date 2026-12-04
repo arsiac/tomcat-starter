@@ -20,25 +20,36 @@ pub fn list_tomcats(repo: &ConfigRepo) -> Vec<TomcatEntry> {
     repo.registry.tomcat.clone()
 }
 
-/// 注册 JDK。
-pub fn add_jdk(repo: &mut ConfigRepo, entry: JdkEntry) -> Result<(), UsecaseError> {
+/// 注册 JDK，校验安装完整性并探测版本。
+pub fn add_jdk(repo: &mut ConfigRepo, mut entry: JdkEntry) -> Result<(), UsecaseError> {
     if repo.registry.jdk.iter().any(|jdk| jdk.name == entry.name) {
         return Err(UsecaseError::AlreadyExists(entry.name));
     }
     if !entry.path.exists() {
         return Err(UsecaseError::MissingFile(entry.path));
     }
+    crate::infra::registry::validate_jdk(&entry.path).map_err(UsecaseError::Invalid)?;
+    if entry.version.is_none() {
+        entry.version = crate::infra::registry::detect_java_version(&entry.path);
+    }
+    if entry.arch.is_none() {
+        entry.arch = crate::infra::registry::detect_arch(&entry.path);
+    }
     repo.registry.jdk.push(entry);
     Ok(())
 }
 
-/// 注册 Tomcat。
-pub fn add_tomcat(repo: &mut ConfigRepo, entry: TomcatEntry) -> Result<(), UsecaseError> {
+/// 注册 Tomcat，校验安装完整性并探测版本。
+pub fn add_tomcat(repo: &mut ConfigRepo, mut entry: TomcatEntry) -> Result<(), UsecaseError> {
     if repo.registry.tomcat.iter().any(|tomcat| tomcat.name == entry.name) {
         return Err(UsecaseError::AlreadyExists(entry.name));
     }
     if !entry.path.exists() {
         return Err(UsecaseError::MissingFile(entry.path));
+    }
+    crate::infra::registry::validate_tomcat(&entry.path).map_err(UsecaseError::Invalid)?;
+    if entry.version.is_none() {
+        entry.version = crate::infra::registry::detect_tomcat_version(&entry.path);
     }
     repo.registry.tomcat.push(entry);
     Ok(())
