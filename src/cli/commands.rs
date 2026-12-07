@@ -89,7 +89,7 @@ pub fn dispatch(
         Command::Project { action } => project_command(action, &source, mode, yes),
         Command::Jdk { action } => jdk_command(action, &source, mode, yes),
         Command::Tomcat { action } => tomcat_command(action, &source, mode, yes),
-        Command::Stop { project } => stop_command(project),
+        Command::Stop { project } => stop_command(project, yes),
         Command::Status => status_command(mode),
         Command::Logs { project, follow } => logs_command(project, follow),
         Command::Clean {
@@ -126,7 +126,7 @@ pub fn dispatch(
 }
 
 /// 停止运行实例。
-fn stop_command(target: Option<String>) -> i32 {
+fn stop_command(target: Option<String>, yes: bool) -> i32 {
     let Some(target) = target.or_else(|| {
         prompt_choice(
             "选择要停止的实例",
@@ -139,6 +139,16 @@ fn stop_command(target: Option<String>) -> i32 {
     }) else {
         return report_missing_project();
     };
+    if !yes
+        && let Ok(instances) = crate::usecase::resolve_targets(&target)
+        && instances.len() > 1
+        && !confirm(&format!(
+            "确认停止 {target} 的 {} 个实例？",
+            instances.len()
+        ))
+    {
+        return 0;
+    }
     match crate::usecase::stop(&target) {
         Ok(()) => {
             println!("{}", success(&format!("已停止实例 {target}")));
