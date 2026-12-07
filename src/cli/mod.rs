@@ -13,28 +13,28 @@ use crate::cli::render::OutputMode;
 #[derive(Parser)]
 #[command(name = "tms", version, about = "Tomcat 应用启动编排器")]
 pub struct Cli {
-    /// 配置文件路径。
+    /// 配置文件路径
     #[arg(short, long, global = true)]
     pub config: Option<PathBuf>,
-    /// 以 JSON 输出。
+    /// 以 JSON 输出
     #[arg(long, global = true)]
     pub json: bool,
-    /// 纯文本输出。
+    /// 纯文本输出
     #[arg(long, global = true)]
     pub plain: bool,
-    /// 跳过确认提示。
+    /// 跳过确认提示
     #[arg(short = 'y', long, global = true)]
     pub yes: bool,
-    /// 详细日志。
+    /// 详细日志
     #[arg(short, long, global = true)]
     pub verbose: bool,
-    /// 静默模式。
+    /// 静默模式
     #[arg(short, long, global = true)]
     pub quiet: bool,
-    /// 禁用颜色。
+    /// 禁用颜色
     #[arg(long, global = true)]
     pub no_color: bool,
-    /// 子命令。
+    /// 子命令
     #[command(subcommand)]
     pub command: Option<Command>,
 }
@@ -42,91 +42,91 @@ pub struct Cli {
 /// 顶层子命令。
 #[derive(Subcommand)]
 pub enum Command {
-    /// 引导式初始化配置。
+    /// 引导式初始化配置
     Init,
-    /// 配置管理。
+    /// 配置管理
     Config {
-        /// 配置操作。
+        /// 配置操作
         #[command(subcommand)]
         action: ConfigCommand,
     },
-    /// 项目管理。
+    /// 项目管理
     Project {
-        /// 项目操作。
+        /// 项目操作
         #[command(subcommand)]
         action: ProjectCommand,
     },
-    /// JDK 管理。
+    /// JDK 管理
     Jdk {
-        /// JDK 操作。
+        /// JDK 操作
         #[command(subcommand)]
         action: JdkCommand,
     },
-    /// Tomcat 管理。
+    /// Tomcat 管理
     Tomcat {
-        /// Tomcat 操作。
+        /// Tomcat 操作
         #[command(subcommand)]
         action: TomcatCommand,
     },
-    /// 停止运行实例。
+    /// 停止运行实例
     Stop {
-        /// 项目名称。
+        /// 项目名称
         project: Option<String>,
     },
-    /// 查看运行实例状态。
+    /// 查看运行实例状态
     Status,
-    /// 查看日志。
+    /// 查看日志
     Logs {
-        /// 项目名称。
+        /// 项目名称
         project: Option<String>,
-        /// 实时跟随。
+        /// 实时跟随
         #[arg(short, long)]
         follow: bool,
     },
-    /// 清理缓存目录。
+    /// 清理缓存目录
     Clean {
-        /// 项目名称，省略则清理全部。
+        /// 项目名称，省略则清理全部
         project: Option<String>,
-        /// 清理全部缓存。
+        /// 清理全部缓存
         #[arg(short, long)]
         all: bool,
-        /// 只预览不清理。
+        /// 只预览不清理
         #[arg(long)]
         dry_run: bool,
     },
-    /// 环境诊断。
+    /// 环境诊断
     Doctor,
-    /// 生成 shell 补全脚本。
+    /// 生成 shell 补全脚本
     Completion {
-        /// shell 类型。
+        /// shell 类型
         shell: clap_complete::Shell,
     },
-    /// 启动项目。
+    /// 启动项目
     Run {
-        /// 项目名称。
+        /// 项目名称
         project: Option<String>,
-        /// 部署全部子项。
+        /// 部署全部子项
         #[arg(short, long)]
         all: bool,
-        /// 部署指定子项，可重复。
+        /// 部署指定子项，可重复
         #[arg(short, long)]
         item: Vec<String>,
-        /// 启用 JPDA 调试。
+        /// 启用 JPDA 调试
         #[arg(short, long)]
         debug: bool,
-        /// 后台运行。
+        /// 后台运行
         #[arg(short, long)]
         background: bool,
-        /// 覆盖 HTTP 端口。
+        /// 覆盖 HTTP 端口
         #[arg(long)]
         http_port: Option<u16>,
-        /// 覆盖 Server 端口。
+        /// 覆盖 Server 端口
         #[arg(long)]
         server_port: Option<u16>,
-        /// 覆盖 JPDA 端口。
+        /// 覆盖 JPDA 端口
         #[arg(long)]
         jpda_port: Option<u16>,
-        /// 只预览计划，不落盘不启动。
+        /// 只预览计划，不落盘不启动
         #[arg(long)]
         dry_run: bool,
     },
@@ -135,60 +135,60 @@ pub enum Command {
 /// 配置操作。
 #[derive(Subcommand)]
 pub enum ConfigCommand {
-    /// 显示生效配置。
+    /// 显示生效配置
     Show,
-    /// 显示配置文件路径。
+    /// 显示配置文件路径
     Path,
-    /// 校验配置。
+    /// 校验配置
     Validate,
-    /// 输出示例配置。
+    /// 输出示例配置
     Sample,
 }
 
 /// 项目操作。
 #[derive(Subcommand)]
 pub enum ProjectCommand {
-    /// 列出项目。
+    /// 列出项目
     List,
-    /// 添加项目。
+    /// 添加项目
     Add {
-        /// 项目名称。
+        /// 项目名称
         name: String,
-        /// 绑定的 JDK。
+        /// 绑定的 JDK
         #[arg(long)]
         jdk: Option<String>,
-        /// 绑定的 Tomcat。
+        /// 绑定的 Tomcat
         #[arg(long)]
         tomcat: Option<String>,
     },
-    /// 删除项目。
+    /// 删除项目
     Remove {
-        /// 项目名称。
+        /// 项目名称
         name: String,
     },
-    /// 显示项目详情。
+    /// 显示项目详情
     Show {
-        /// 项目名称。
+        /// 项目名称
         name: String,
     },
-    /// 打开项目配置文件。
+    /// 打开项目配置文件
     Edit {
-        /// 项目名称。
+        /// 项目名称
         name: String,
     },
-    /// 启用项目。
+    /// 启用项目
     Enable {
-        /// 项目名称。
+        /// 项目名称
         name: String,
     },
-    /// 禁用项目。
+    /// 禁用项目
     Disable {
-        /// 项目名称。
+        /// 项目名称
         name: String,
     },
-    /// 子项管理。
+    /// 子项管理
     Item {
-        /// 子项操作。
+        /// 子项操作
         #[command(subcommand)]
         action: ItemCommand,
     },
@@ -197,32 +197,32 @@ pub enum ProjectCommand {
 /// 子项操作。
 #[derive(Subcommand)]
 pub enum ItemCommand {
-    /// 列出子项。
+    /// 列出子项
     List {
-        /// 项目名称。
+        /// 项目名称
         project: String,
     },
-    /// 添加子项。
+    /// 添加子项
     Add {
-        /// 项目名称。
+        /// 项目名称
         project: String,
-        /// 子项名称。
+        /// 子项名称
         name: String,
-        /// 部署源路径。
+        /// 部署源路径
         #[arg(long)]
         doc_base: PathBuf,
-        /// Context 路径。
+        /// Context 路径
         #[arg(long)]
         context_path: Option<String>,
-        /// 是否热部署。
+        /// 是否热部署
         #[arg(long)]
         reloadable: Option<bool>,
     },
-    /// 删除子项。
+    /// 删除子项
     Remove {
-        /// 项目名称。
+        /// 项目名称
         project: String,
-        /// 子项名称。
+        /// 子项名称
         name: String,
     },
 }
@@ -230,37 +230,37 @@ pub enum ItemCommand {
 /// JDK 操作。
 #[derive(Subcommand)]
 pub enum JdkCommand {
-    /// 列出已注册 JDK。
+    /// 列出已注册 JDK
     List,
-    /// 注册 JDK。
+    /// 注册 JDK
     Add {
-        /// 注册名称。
+        /// 注册名称
         name: String,
-        /// JAVA_HOME 路径。
+        /// JAVA_HOME 路径
         path: PathBuf,
     },
-    /// 删除 JDK。
+    /// 删除 JDK
     Remove {
-        /// 注册名称。
+        /// 注册名称
         name: String,
     },
-    /// 设为全局默认。
+    /// 设为全局默认
     Default {
-        /// 注册名称。
+        /// 注册名称
         name: String,
     },
-    /// 显示 JDK 详情。
+    /// 显示 JDK 详情
     Info {
-        /// 注册名称。
+        /// 注册名称
         name: String,
     },
-    /// 探测本机 JDK。
+    /// 探测本机 JDK
     Detect,
-    /// 绑定到项目。
+    /// 绑定到项目
     Bind {
-        /// 注册名称。
+        /// 注册名称
         name: String,
-        /// 项目名称。
+        /// 项目名称
         #[arg(long)]
         project: String,
     },
@@ -269,42 +269,42 @@ pub enum JdkCommand {
 /// Tomcat 操作。
 #[derive(Subcommand)]
 pub enum TomcatCommand {
-    /// 列出已注册 Tomcat。
+    /// 列出已注册 Tomcat
     List,
-    /// 注册 Tomcat。
+    /// 注册 Tomcat
     Add {
-        /// 注册名称。
+        /// 注册名称
         name: String,
-        /// CATALINA_HOME 路径。
+        /// CATALINA_HOME 路径
         path: PathBuf,
     },
-    /// 删除 Tomcat。
+    /// 删除 Tomcat
     Remove {
-        /// 注册名称。
+        /// 注册名称
         name: String,
     },
-    /// 设为全局默认。
+    /// 设为全局默认
     Default {
-        /// 注册名称。
+        /// 注册名称
         name: String,
     },
-    /// 显示 Tomcat 详情。
+    /// 显示 Tomcat 详情
     Info {
-        /// 注册名称。
+        /// 注册名称
         name: String,
     },
-    /// 探测本机 Tomcat。
+    /// 探测本机 Tomcat
     Detect,
-    /// 查看端口占位。
+    /// 查看端口占位
     Ports {
-        /// 注册名称。
+        /// 注册名称
         name: String,
     },
-    /// 绑定到项目。
+    /// 绑定到项目
     Bind {
-        /// 注册名称。
+        /// 注册名称
         name: String,
-        /// 项目名称。
+        /// 项目名称
         #[arg(long)]
         project: String,
     },
