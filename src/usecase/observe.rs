@@ -1,7 +1,7 @@
 //! 日志、清理与诊断用例。
 
 use std::fs;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
@@ -35,34 +35,51 @@ pub struct CleanResult {
 
 /// 读取项目日志，只输出工作区的 catalina.out。
 pub fn logs(target: &str, follow: bool, lines: Option<usize>) -> Result<(), UsecaseError> {
-    let targets = super::instance::resolve_targets(target)?;
-    let [found] = targets.as_slice() else {
-        let ids = targets
-            .iter()
-            .map(|item| item.id.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
-        return Err(UsecaseError::Invalid(format!(
-            "{target} 有多个实例，请指定实例 ID: {ids}"
-        )));
+    let targets = match super::instance::resolve_targets(target) {
+        Ok(targets) => Some(targets),
+        Err(UsecaseError::NotFound(_)) => None,
+        Err(error) => return Err(error),
     };
-    let file = found.workspace.join("logs/catalina.out");
+    let workspace = match targets {
+        Some(targets) => {
+            let [found] = targets.as_slice() else {
+                let ids = targets
+                    .iter()
+                    .map(|item| item.id.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return Err(UsecaseError::Invalid(format!(
+                    "{target} 有多个实例，请指定实例 ID: {ids}，可用 tms status 查看"
+                )));
+            };
+            found.workspace.clone()
+        }
+        None => {
+            let candidate = workspace::workspace_dir(target).map_err(to_error)?;
+            if !candidate.join("logs/catalina.out").is_file() {
+                return Err(UsecaseError::NotFound(format!("{target} 没有实例，也没有日志")));
+            }
+            candidate
+        }
+    };
+    let file = workspace.join("logs/catalina.out");
     if !file.is_file() {
         return Err(UsecaseError::NotFound(format!(
             "{target} 没有日志: {}",
             file.display()
         )));
     }
-    let handle = fs::File::open(&file).map_err(to_error)?;
-    let len = handle.metadata().map_err(to_error)?.len();
-    let mut buffer = Vec::new();
-    handle.take(len).read_to_end(&mut buffer).map_err(to_error)?;
-    let content = String::from_utf8_lossy(&buffer);
+    let len = fs::metadata(&file).map_err(to_error)?.len();
     let output = match lines {
-        Some(count) => tail_lines(&content, count),
-        None => content.as_ref(),
+        Some(count) => read_tail_lines(&file, count).map_err(to_error)?,
+        None => {
+            let mut handle = fs::File::open(&file).map_err(to_error)?;
+            let mut buffer = Vec::new();
+            handle.read_to_end(&mut buffer).map_err(to_error)?;
+            String::from_utf8_lossy(&buffer).into_owned()
+        }
     };
-    print!("{output}");
+    print_and_flush(&output);
     if !follow {
         return Ok(());
     }
@@ -77,40 +94,77 @@ pub fn logs(target: &str, follow: bool, lines: Option<usize>) -> Result<(), Usec
         };
         if current < position {
             position = 0;
+            print_and_flush("\n--- 日志已重新生成 ---\n");
         }
         if current > position {
             let _ = handle.seek(SeekFrom::Start(position));
             let mut buffer = Vec::new();
             if handle.read_to_end(&mut buffer).is_ok() {
-                print!("{}", String::from_utf8_lossy(&buffer));
+                print_and_flush(&String::from_utf8_lossy(&buffer));
             }
             position = current;
         }
     }
 }
 
-/// 返回文本的最后 count 行，保留原有换行。
-fn tail_lines(content: &str, count: usize) -> &str {
+/// 输出文本并立即刷新，保证跟随模式下管道输出及时可见。
+fn print_and_flush(text: &str) {
+    print!("{text}");
+    let _ = std::io::stdout().flush();
+}
+
+/// 从文件尾分块读取最后 count 行，保留原有换行。
+fn read_tail_lines(path: &Path, count: usize) -> io::Result<String> {
+    const CHUNK: usize = 8192;
     if count == 0 {
-        return "";
+        return Ok(String::new());
     }
-    let bytes = content.as_bytes();
-    let mut end = bytes.len();
-    if end > 0 && bytes[end - 1] == b'\n' {
-        end -= 1;
+    let mut handle = fs::File::open(path)?;
+    let len = handle.metadata()?.len();
+    if len == 0 {
+        return Ok(String::new());
     }
-    let mut start = 0;
-    let mut seen = 0;
-    for index in (0..end).rev() {
-        if bytes[index] == b'\n' {
-            seen += 1;
-            if seen == count {
-                start = index + 1;
-                break;
+
+    let mut last = [0u8; 1];
+    handle.seek(SeekFrom::Start(len - 1))?;
+    handle.read_exact(&mut last)?;
+    let end = if last[0] == b'\n' { len - 1 } else { len };
+
+    let mut buffer: Vec<u8> = Vec::new();
+    let mut buffer_start = end;
+    let mut pos = end;
+    let mut found = 0usize;
+    let mut start = 0u64;
+    while pos > 0 {
+        let take = CHUNK.min(pos as usize);
+        let begin = pos - take as u64;
+        handle.seek(SeekFrom::Start(begin))?;
+        let mut chunk = vec![0u8; take];
+        handle.read_exact(&mut chunk)?;
+        for (index, byte) in chunk.iter().enumerate().rev() {
+            if *byte == b'\n' {
+                found += 1;
+                if found == count {
+                    start = begin + index as u64 + 1;
+                    break;
+                }
             }
         }
+        let mut combined = Vec::with_capacity(chunk.len() + buffer.len());
+        combined.extend_from_slice(&chunk);
+        combined.extend_from_slice(&buffer);
+        buffer = combined;
+        buffer_start = begin;
+        if found >= count {
+            break;
+        }
+        pos = begin;
     }
-    &content[start..]
+    if last[0] == b'\n' {
+        buffer.push(b'\n');
+    }
+    let offset = (start - buffer_start) as usize;
+    Ok(String::from_utf8_lossy(&buffer[offset..]).into_owned())
 }
 
 /// 清理缓存目录。
@@ -261,24 +315,65 @@ fn to_error(error: std::io::Error) -> UsecaseError {
 mod tests {
     use super::*;
 
+    /// 创建临时日志文件。
+    fn temp_log(name: &str, content: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("tms-tail-{name}"));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("临时目录应可创建");
+        let path = dir.join("catalina.out");
+        fs::write(&path, content).expect("日志应可写入");
+        path
+    }
+
+    /// 清理临时日志文件。
+    fn remove_log(path: &std::path::Path) {
+        fs::remove_dir_all(path.parent().expect("应有父目录")).ok();
+    }
+
     /// 验证末尾换行不被额外计为一行。
     #[test]
-    fn tail_lines_keeps_trailing_newline() {
-        assert_eq!(tail_lines("a\nb\n", 1), "b\n");
-        assert_eq!(tail_lines("a\nb", 1), "b");
+    fn tail_keeps_trailing_newline() {
+        let file = temp_log("trailing", "a\nb\n");
+        assert_eq!(read_tail_lines(&file, 1).expect("读取应成功"), "b\n");
+        remove_log(&file);
+    }
+
+    /// 验证无末尾换行时最后一行完整输出。
+    #[test]
+    fn tail_without_trailing_newline() {
+        let file = temp_log("no-trailing", "a\nb");
+        assert_eq!(read_tail_lines(&file, 1).expect("读取应成功"), "b");
+        remove_log(&file);
     }
 
     /// 验证行数超过总行数时返回全文。
     #[test]
-    fn tail_lines_returns_all_when_count_exceeds_lines() {
-        assert_eq!(tail_lines("a\nb\n", 5), "a\nb\n");
-        assert_eq!(tail_lines("", 1), "");
+    fn tail_returns_all_when_count_exceeds_lines() {
+        let file = temp_log("exceeds", "a\nb\n");
+        assert_eq!(read_tail_lines(&file, 5).expect("读取应成功"), "a\nb\n");
+        remove_log(&file);
+        let empty = temp_log("empty", "");
+        assert_eq!(read_tail_lines(&empty, 1).expect("读取应成功"), "");
+        remove_log(&empty);
     }
 
     /// 验证多行、空行与 CRLF 换行。
     #[test]
-    fn tail_lines_handles_multiple_and_crlf() {
-        assert_eq!(tail_lines("a\n\nb\n", 2), "\nb\n");
-        assert_eq!(tail_lines("a\r\nb\r\n", 1), "b\r\n");
+    fn tail_handles_multiple_and_crlf() {
+        let file = temp_log("multiple", "a\n\nb\n");
+        assert_eq!(read_tail_lines(&file, 2).expect("读取应成功"), "\nb\n");
+        remove_log(&file);
+        let crlf = temp_log("crlf", "a\r\nb\r\n");
+        assert_eq!(read_tail_lines(&crlf, 1).expect("读取应成功"), "b\r\n");
+        remove_log(&crlf);
+    }
+
+    /// 验证跨多个分块的长行也能正确取尾。
+    #[test]
+    fn tail_across_chunks() {
+        let content = format!("{}\nlast\n", "x".repeat(20000));
+        let file = temp_log("chunks", &content);
+        assert_eq!(read_tail_lines(&file, 1).expect("读取应成功"), "last\n");
+        remove_log(&file);
     }
 }

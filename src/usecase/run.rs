@@ -191,6 +191,9 @@ fn launch(
     instance.status = InstanceStatus::Running;
     workspace::write_instance(&instance).map_err(io_error)?;
 
+    let instance_id = plan.instance_id();
+    println!("已启动实例 {instance_id}，日志：tms logs -f {instance_id}");
+
     if plan.options.background {
         return Ok(());
     }
