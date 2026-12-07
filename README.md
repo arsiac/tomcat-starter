@@ -36,6 +36,8 @@ tms run demo -a
 | `tms clean <project>\|-a` / `doctor` | 清理缓存 / 环境诊断 |
 | `tms completion <shell>` | 生成补全脚本 |
 
+`project`、`project item`、`jdk`、`tomcat` 的 `list`/`remove` 分别支持 `ls`/`rm` 别名。
+
 `run` 选项：`-a` 全部、`-i <item>` 指定子项、`-d` 调试、`-b` 后台、`--http-port/--server-port/--jpda-port` 端口覆盖、`--dry-run` 预览。
 
 全局选项：`-c/--config`、`--json`、`--plain`、`--no-color`、`-y/--yes`、`-v/--verbose`、`-q/--quiet`。

@@ -149,6 +149,7 @@ pub enum ConfigCommand {
 #[derive(Subcommand)]
 pub enum ProjectCommand {
     /// 列出项目
+    #[command(visible_alias = "ls")]
     List,
     /// 添加项目
     Add {
@@ -162,6 +163,7 @@ pub enum ProjectCommand {
         tomcat: Option<String>,
     },
     /// 删除项目
+    #[command(visible_alias = "rm")]
     Remove {
         /// 项目名称
         name: String,
@@ -198,6 +200,7 @@ pub enum ProjectCommand {
 #[derive(Subcommand)]
 pub enum ItemCommand {
     /// 列出子项
+    #[command(visible_alias = "ls")]
     List {
         /// 项目名称
         project: String,
@@ -219,6 +222,7 @@ pub enum ItemCommand {
         reloadable: Option<bool>,
     },
     /// 删除子项
+    #[command(visible_alias = "rm")]
     Remove {
         /// 项目名称
         project: String,
@@ -231,6 +235,7 @@ pub enum ItemCommand {
 #[derive(Subcommand)]
 pub enum JdkCommand {
     /// 列出已注册 JDK
+    #[command(visible_alias = "ls")]
     List,
     /// 注册 JDK
     Add {
@@ -240,6 +245,7 @@ pub enum JdkCommand {
         path: PathBuf,
     },
     /// 删除 JDK
+    #[command(visible_alias = "rm")]
     Remove {
         /// 注册名称
         name: String,
@@ -270,6 +276,7 @@ pub enum JdkCommand {
 #[derive(Subcommand)]
 pub enum TomcatCommand {
     /// 列出已注册 Tomcat
+    #[command(visible_alias = "ls")]
     List,
     /// 注册 Tomcat
     Add {
@@ -279,6 +286,7 @@ pub enum TomcatCommand {
         path: PathBuf,
     },
     /// 删除 Tomcat
+    #[command(visible_alias = "rm")]
     Remove {
         /// 注册名称
         name: String,
