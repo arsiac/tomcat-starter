@@ -1,11 +1,13 @@
 //! 项目与子项用例。
 
+use std::fs;
 use std::path::PathBuf;
 
 use crate::infra::config::{
     locate_project, remove_project as store_remove_project, upsert_project, ConfigRepo, ItemEntry,
     PortConfig, ProjectEntry,
 };
+use crate::infra::{process, workspace};
 
 use super::error::UsecaseError;
 
@@ -54,6 +56,67 @@ pub fn remove_project(repo: &mut ConfigRepo, name: &str) -> Result<(), UsecaseEr
     } else {
         Err(UsecaseError::NotFound(name.into()))
     }
+}
+
+/// 重命名项目并迁移缓存工作区。
+pub fn rename_project(repo: &mut ConfigRepo, old: &str, new: &str) -> Result<(), UsecaseError> {
+    if !valid_project_name(new) {
+        return Err(UsecaseError::Invalid(format!(
+            "项目名不合法: {new}（不能为空、含空白或路径分隔符）"
+        )));
+    }
+    let (file_index, entry_index) =
+        locate_project(repo, old).ok_or_else(|| UsecaseError::NotFound(old.into()))?;
+    if repo.projects.iter().any(|entry| entry.name == new) {
+        return Err(UsecaseError::AlreadyExists(new.into()));
+    }
+
+    let old_workspace = workspace::workspace_dir(old)
+        .map_err(|error| UsecaseError::Config(error.to_string()))?;
+    let new_workspace = workspace::workspace_dir(new)
+        .map_err(|error| UsecaseError::Config(error.to_string()))?;
+    if let Some(state) = workspace::read_instance(&old_workspace)
+        .map_err(|error| UsecaseError::Config(error.to_string()))?
+        && state.pid.is_some_and(process::alive)
+    {
+        return Err(UsecaseError::Invalid(format!(
+            "项目 {old} 仍在运行，请先停止"
+        )));
+    }
+    if new_workspace.exists() {
+        return Err(UsecaseError::AlreadyExists(format!(
+            "目标工作区已存在: {}",
+            new_workspace.display()
+        )));
+    }
+
+    repo.project_files[file_index].1[entry_index].name = new.to_string();
+    if let Some(entry) = repo.projects.iter_mut().find(|entry| entry.name == old) {
+        entry.name = new.to_string();
+    }
+
+    if old_workspace.exists() {
+        fs::rename(&old_workspace, &new_workspace)
+            .map_err(|error| UsecaseError::Config(error.to_string()))?;
+        if let Some(mut state) = workspace::read_instance(&new_workspace)
+            .map_err(|error| UsecaseError::Config(error.to_string()))?
+        {
+            state.project = new.to_string();
+            workspace::save_state(&new_workspace, &state)
+                .map_err(|error| UsecaseError::Config(error.to_string()))?;
+        }
+    }
+    Ok(())
+}
+
+/// 校验项目名可安全用作缓存目录名。
+fn valid_project_name(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name
+            .chars()
+            .any(|char| char.is_whitespace() || char == '/' || char == '\\')
 }
 
 /// 显示项目详情。
@@ -207,6 +270,120 @@ mod tests {
         assert_eq!(ports.http, Some(18080));
         assert_eq!(ports.server, None);
         assert_eq!(ports.jpda, None);
+        fs::remove_dir_all(dir).ok();
+    }
+
+    /// 创建隔离的临时配置仓库。
+    fn temp_repo(label: &str) -> (std::path::PathBuf, ConfigRepo) {
+        let dir = std::env::temp_dir().join(format!("tms-project-{label}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("临时目录应可创建");
+        let repo = load(&ConfigSource::from_dir(dir.clone())).expect("配置应可加载");
+        (dir, repo)
+    }
+
+    /// 构造测试用实例状态文件。
+    fn instance_toml(project: &str, pid: u32) -> String {
+        format!(
+            "pid = {pid}\nproject = \"{project}\"\nitems = []\nmode = \"normal\"\nbackground = false\nstarted_at = 0\nstatus = \"stopped\"\n\n[ports]\nhttp = 8080\nserver = 8005\njpda = 8000\n"
+        )
+    }
+
+    /// 验证重命名同时更新两处配置且保留原有字段。
+    #[test]
+    fn rename_project_updates_config() {
+        let (dir, mut repo) = temp_repo("rename-config");
+        let old = format!("tms-rename-old-{}", std::process::id());
+        let new = format!("tms-rename-new-{}", std::process::id());
+        add_project(
+            &mut repo,
+            old.clone(),
+            Some(PortConfig {
+                http: Some(18080),
+                ..Default::default()
+            }),
+        )
+        .expect("项目应可添加");
+        rename_project(&mut repo, &old, &new).expect("项目应可重命名");
+        assert_eq!(repo.projects.len(), 1);
+        assert_eq!(repo.projects[0].name, new);
+        assert_eq!(repo.project_files[0].1[0].name, new);
+        assert_eq!(repo.projects[0].ports.as_ref().unwrap().http, Some(18080));
+        assert!(repo.projects.iter().all(|entry| entry.name != old));
+        fs::remove_dir_all(dir).ok();
+    }
+
+    /// 验证重名、非法名与不存在的原项目被拒绝。
+    #[test]
+    fn rename_project_rejects_invalid_input() {
+        let (dir, mut repo) = temp_repo("rename-invalid");
+        add_project(&mut repo, "one".into(), None).expect("项目应可添加");
+        add_project(&mut repo, "two".into(), None).expect("项目应可添加");
+        assert!(matches!(
+            rename_project(&mut repo, "one", "two"),
+            Err(UsecaseError::AlreadyExists(_))
+        ));
+        assert!(matches!(
+            rename_project(&mut repo, "one", "../bad"),
+            Err(UsecaseError::Invalid(_))
+        ));
+        assert!(matches!(
+            rename_project(&mut repo, "missing", "three"),
+            Err(UsecaseError::NotFound(_))
+        ));
+        fs::remove_dir_all(dir).ok();
+    }
+
+    /// 验证工作区目录与实例状态随重命名迁移。
+    #[test]
+    fn rename_project_migrates_workspace() {
+        let (dir, mut repo) = temp_repo("rename-workspace");
+        let old = format!("tms-rename-ws-old-{}", std::process::id());
+        let new = format!("tms-rename-ws-new-{}", std::process::id());
+        add_project(&mut repo, old.clone(), None).expect("项目应可添加");
+        let old_workspace = workspace::workspace_dir(&old).expect("工作区路径应可确定");
+        let new_workspace = workspace::workspace_dir(&new).expect("工作区路径应可确定");
+        let _ = fs::remove_dir_all(&old_workspace);
+        let _ = fs::remove_dir_all(&new_workspace);
+        fs::create_dir_all(&old_workspace).expect("工作区应可创建");
+        fs::write(
+            old_workspace.join("instance.toml"),
+            instance_toml(&old, 0),
+        )
+        .expect("实例状态应可写入");
+
+        rename_project(&mut repo, &old, &new).expect("项目应可重命名");
+        assert!(!old_workspace.exists());
+        assert!(new_workspace.exists());
+        let state = workspace::read_instance(&new_workspace)
+            .expect("状态应可读")
+            .expect("状态应存在");
+        assert_eq!(state.project, new);
+        fs::remove_dir_all(&new_workspace).ok();
+        fs::remove_dir_all(dir).ok();
+    }
+
+    /// 验证运行中的项目不可重命名。
+    #[test]
+    fn rename_project_rejects_running_instance() {
+        let (dir, mut repo) = temp_repo("rename-running");
+        let old = format!("tms-rename-running-{}", std::process::id());
+        let new = format!("tms-rename-target-{}", std::process::id());
+        add_project(&mut repo, old.clone(), None).expect("项目应可添加");
+        let old_workspace = workspace::workspace_dir(&old).expect("工作区路径应可确定");
+        let _ = fs::remove_dir_all(&old_workspace);
+        fs::create_dir_all(&old_workspace).expect("工作区应可创建");
+        fs::write(
+            old_workspace.join("instance.toml"),
+            instance_toml(&old, std::process::id()),
+        )
+        .expect("实例状态应可写入");
+
+        assert!(matches!(
+            rename_project(&mut repo, &old, &new),
+            Err(UsecaseError::Invalid(_))
+        ));
+        fs::remove_dir_all(&old_workspace).ok();
         fs::remove_dir_all(dir).ok();
     }
 }

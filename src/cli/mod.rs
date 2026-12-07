@@ -177,6 +177,13 @@ pub enum ProjectCommand {
         /// 项目名称
         name: String,
     },
+    /// 重命名项目
+    Rename {
+        /// 原项目名称
+        old: String,
+        /// 新项目名称
+        new: String,
+    },
     /// 显示项目详情
     Show {
         /// 项目名称

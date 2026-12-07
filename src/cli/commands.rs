@@ -16,8 +16,8 @@ use crate::usecase::{
     add_item, add_jdk, add_project, add_tomcat, bind_jdk, bind_tomcat, config_path, config_sample,
     default_jdk, default_tomcat, detect_jdks_usecase, detect_tomcats_usecase, disable_project,
     edit_project, enable_project, jdk_info, list_items, list_jdks, list_projects, list_tomcats,
-    remove_item, remove_jdk, remove_project, remove_tomcat, show_config, show_project,
-    validate_config, UsecaseError,
+    remove_item, remove_jdk, remove_project, remove_tomcat, rename_project, show_config,
+    show_project, validate_config, UsecaseError,
 };
 
 use super::{Command, ConfigCommand, ItemCommand, JdkCommand, ProjectCommand, TomcatCommand};
@@ -500,6 +500,17 @@ fn project_command(action: ProjectCommand, source: &ConfigSource, mode: OutputMo
             match remove_project(&mut repo, &name).and_then(|_| save_all(&repo).map_err(|c| UsecaseError::Config(c.to_string()))) {
                 Ok(()) => {
                     println!("{}", success(&format!("已删除项目 {name}")));
+                    0
+                }
+                Err(error) => report(error),
+            }
+        }
+        ProjectCommand::Rename { old, new } => {
+            match rename_project(&mut repo, &old, &new)
+                .and_then(|_| save_all(&repo).map_err(|code| UsecaseError::Config(code.to_string())))
+            {
+                Ok(()) => {
+                    println!("{}", success(&format!("项目 {old} 已重命名为 {new}")));
                     0
                 }
                 Err(error) => report(error),

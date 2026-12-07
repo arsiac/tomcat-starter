@@ -12,7 +12,7 @@ pub use config::{config_path, config_sample, show_config, validate_config};
 pub use error::UsecaseError;
 pub use project::{
     add_item, add_project, disable_project, edit_project, enable_project, list_items,
-    list_projects, remove_item, remove_project, show_project,
+    list_projects, remove_item, remove_project, rename_project, show_project,
 };
 pub use resource::{
     add_jdk, add_tomcat, bind_jdk, bind_tomcat, default_jdk, default_tomcat, detect_jdks_usecase,
