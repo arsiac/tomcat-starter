@@ -19,6 +19,8 @@ pub use resource::{
     detect_tomcats_usecase, jdk_info, list_jdks, list_tomcats, list_tomcat_info, remove_jdk,
     remove_tomcat, tomcat_ports, PortInfo,
 };
-pub use instance::{find_instance, list_instances, stop, InstanceView, PortView};
+pub use instance::{
+    find_instance, list_instances, resolve_targets, stop, InstanceTarget, InstanceView, PortView,
+};
 pub use observe::{clean, doctor, logs, CheckResult, CleanResult};
 pub use run::{build_contexts, execute, resolve, to_view, RunPlanView, RunRequest};

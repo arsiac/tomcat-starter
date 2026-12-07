@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
@@ -34,10 +34,19 @@ pub struct CleanResult {
 }
 
 /// 读取项目日志。
-pub fn logs(project: &str, follow: bool) -> Result<(), UsecaseError> {
-    let dir = workspace::workspace_dir(project)
-        .map_err(to_error)?
-        .join("logs");
+pub fn logs(target: &str, follow: bool) -> Result<(), UsecaseError> {
+    let targets = super::instance::resolve_targets(target)?;
+    let [found] = targets.as_slice() else {
+        let ids = targets
+            .iter()
+            .map(|item| item.id.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(UsecaseError::Invalid(format!(
+            "{target} 有多个实例，请指定实例 ID: {ids}"
+        )));
+    };
+    let dir = found.workspace.join("logs");
     let mut files: Vec<_> = fs::read_dir(&dir)
         .map_err(to_error)?
         .filter_map(|entry| entry.ok().map(|e| e.path()))
@@ -45,7 +54,7 @@ pub fn logs(project: &str, follow: bool) -> Result<(), UsecaseError> {
         .collect();
     files.sort();
     if files.is_empty() {
-        return Err(UsecaseError::NotFound(format!("项目 {project} 没有日志")));
+        return Err(UsecaseError::NotFound(format!("{target} 没有日志")));
     }
     let mut positions = vec![0u64; files.len()];
     for (index, file) in files.iter().enumerate() {
@@ -78,47 +87,63 @@ pub fn logs(project: &str, follow: bool) -> Result<(), UsecaseError> {
 }
 
 /// 清理缓存目录。
-pub fn clean(project: Option<&str>, dry_run: bool) -> Result<Vec<CleanResult>, UsecaseError> {
+pub fn clean(target: Option<&str>, dry_run: bool) -> Result<Vec<CleanResult>, UsecaseError> {
     let base = paths::cache_dir().map_err(|error| UsecaseError::Config(error.to_string()))?;
-    let target = match project {
-        Some(project) => base.join(project),
-        None => base,
+    let targets = match target {
+        Some(key) => super::instance::resolve_targets(key)?,
+        None => Vec::new(),
     };
-    if !target.exists() {
-        return Err(UsecaseError::NotFound(format!("缓存目录不存在: {}", target.display())));
+    if target.is_none() && !base.exists() {
+        return Err(UsecaseError::NotFound(format!(
+            "缓存目录不存在: {}",
+            base.display()
+        )));
     }
-    if let Some(project) = project {
-        if let Some(state) = workspace::read_instance(&target).map_err(to_error)?
-            && state.pid.is_some_and(process::alive)
-        {
+    let running: Vec<(String, Option<u32>)> = if target.is_some() {
+        targets
+            .iter()
+            .map(|item| (item.id.clone(), item.state.pid))
+            .collect()
+    } else {
+        workspace::scan_instances()
+            .map_err(to_error)?
+            .into_iter()
+            .map(|(id, state)| (id, state.pid))
+            .collect()
+    };
+    for (id, pid) in running {
+        if pid.is_some_and(process::alive) {
             return Err(UsecaseError::Invalid(format!(
-                "项目 {project} 仍在运行，请先停止"
+                "实例 {id} 仍在运行，请先停止"
             )));
         }
-    } else {
-        for (name, state) in workspace::scan_instances().map_err(to_error)? {
-            if state.pid.is_some_and(process::alive) {
-                return Err(UsecaseError::Invalid(format!(
-                    "项目 {name} 仍在运行，请先停止"
-                )));
-            }
-        }
     }
+    let paths: Vec<PathBuf> = match target {
+        Some(_) => targets.into_iter().map(|item| item.workspace).collect(),
+        None => vec![base],
+    };
     if dry_run {
-        return Ok(vec![CleanResult {
-            path: target.display().to_string(),
-            removed: false,
-        }]);
+        return Ok(paths
+            .iter()
+            .map(|path| CleanResult {
+                path: path.display().to_string(),
+                removed: false,
+            })
+            .collect());
     }
-    if target.is_dir() {
-        fs::remove_dir_all(&target).map_err(to_error)?;
-    } else {
-        fs::remove_file(&target).map_err(to_error)?;
+    let mut results = Vec::new();
+    for path in &paths {
+        if path.is_dir() {
+            fs::remove_dir_all(path).map_err(to_error)?;
+        } else if path.exists() {
+            fs::remove_file(path).map_err(to_error)?;
+        }
+        results.push(CleanResult {
+            path: path.display().to_string(),
+            removed: true,
+        });
     }
-    Ok(vec![CleanResult {
-        path: target.display().to_string(),
-        removed: true,
-    }])
+    Ok(results)
 }
 
 /// 诊断环境。

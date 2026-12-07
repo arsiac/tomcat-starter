@@ -126,22 +126,22 @@ pub fn dispatch(
 }
 
 /// 停止运行实例。
-fn stop_command(project: Option<String>) -> i32 {
-    let Some(project) = project.or_else(|| {
+fn stop_command(target: Option<String>) -> i32 {
+    let Some(target) = target.or_else(|| {
         prompt_choice(
-            "选择要停止的项目",
+            "选择要停止的实例",
             crate::usecase::list_instances()
                 .unwrap_or_default()
                 .iter()
-                .map(|instance| instance.project.clone())
+                .map(|instance| instance.id.clone())
                 .collect(),
         )
     }) else {
         return report_missing_project();
     };
-    match crate::usecase::stop(&project) {
+    match crate::usecase::stop(&target) {
         Ok(()) => {
-            println!("{}", success(&format!("已停止项目 {project}")));
+            println!("{}", success(&format!("已停止实例 {target}")));
             0
         }
         Err(error) => report(error),
@@ -154,7 +154,7 @@ fn status_command(mode: OutputMode) -> i32 {
         Ok(instances) => {
             render_rows(
                 &instances,
-                &["项目", "PID", "子项", "HTTP", "状态"],
+                &["实例 ID", "项目", "PID", "子项", "HTTP", "状态"],
                 mode,
             );
             0
@@ -164,20 +164,20 @@ fn status_command(mode: OutputMode) -> i32 {
 }
 
 /// 查看日志。
-fn logs_command(project: Option<String>, follow: bool) -> i32 {
-    let Some(project) = project.or_else(|| {
+fn logs_command(target: Option<String>, follow: bool) -> i32 {
+    let Some(target) = target.or_else(|| {
         prompt_choice(
-            "选择项目",
+            "选择实例",
             crate::usecase::list_instances()
                 .unwrap_or_default()
                 .iter()
-                .map(|instance| instance.project.clone())
+                .map(|instance| instance.id.clone())
                 .collect(),
         )
     }) else {
         return report_missing_project();
     };
-    match crate::usecase::logs(&project, follow) {
+    match crate::usecase::logs(&target, follow) {
         Ok(()) => 0,
         Err(error) => report(error),
     }
@@ -197,6 +197,17 @@ fn clean_command(
         return 2;
     }
     if all && !yes && !confirm("确认清理全部缓存？") {
+        return 0;
+    }
+    if let Some(project) = target
+        && !yes
+        && let Ok(instances) = crate::usecase::resolve_targets(project)
+        && instances.len() > 1
+        && !confirm(&format!(
+            "确认清理项目 {project} 的 {} 个实例缓存？",
+            instances.len()
+        ))
+    {
         return 0;
     }
     match crate::usecase::clean(target, dry_run) {
@@ -262,28 +273,24 @@ fn run_command(
     }) else {
         return report_missing_project();
     };
+    let ports = match derive_ports(http_port, server_port, jpda_port) {
+        Ok(ports) => ports,
+        Err(error) => return report(error),
+    };
     let request = RunRequest {
         project,
         items: item,
         all,
         debug,
         background,
-        ports: if http_port.is_some() || server_port.is_some() || jpda_port.is_some() {
-            Some(PortConfig {
-                http: http_port,
-                server: server_port,
-                jpda: jpda_port,
-            })
-        } else {
-            None
-        },
+        ports,
     };
     let plan = match resolve(&repo, &request) {
         Ok(plan) => plan,
         Err(error) => return report(error),
     };
     let contexts = build_contexts(&plan);
-    let workspace = match crate::infra::workspace::workspace_dir(plan.instance_id()) {
+    let workspace = match crate::infra::workspace::workspace_dir(&plan.instance_id()) {
         Ok(workspace) => workspace,
         Err(error) => return report(crate::usecase::UsecaseError::Config(error.to_string())),
     };
@@ -299,6 +306,39 @@ fn run_command(
         Ok(()) => 0,
         Err(error) => report(error),
     }
+}
+
+/// 只覆盖 HTTP 端口时派生 Server 与 JPDA 端口。
+fn derive_ports(
+    http: Option<u16>,
+    server: Option<u16>,
+    jpda: Option<u16>,
+) -> Result<Option<PortConfig>, UsecaseError> {
+    let Some(http) = http else {
+        return Ok((server.is_some() || jpda.is_some()).then_some(PortConfig {
+            http: None,
+            server,
+            jpda,
+        }));
+    };
+    if server.is_some() || jpda.is_some() {
+        return Ok(Some(PortConfig {
+            http: Some(http),
+            server,
+            jpda,
+        }));
+    }
+    let server = http.checked_add(1).ok_or_else(|| {
+        UsecaseError::Invalid(format!("HTTP 端口 {http} 无法派生 Server 端口"))
+    })?;
+    let jpda = http.checked_add(2).ok_or_else(|| {
+        UsecaseError::Invalid(format!("HTTP 端口 {http} 无法派生 JPDA 端口"))
+    })?;
+    Ok(Some(PortConfig {
+        http: Some(http),
+        server: Some(server),
+        jpda: Some(jpda),
+    }))
 }
 
 /// 引导式初始化配置目录。
@@ -870,5 +910,44 @@ fn open_editor(path: &PathBuf) -> i32 {
             eprintln!("无法启动编辑器: {error}");
             1
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 验证只覆盖 HTTP 端口时派生相邻端口。
+    #[test]
+    fn derive_ports_from_http() {
+        let ports = derive_ports(Some(18080), None, None)
+            .expect("派生应成功")
+            .expect("端口应存在");
+        assert_eq!(ports.http, Some(18080));
+        assert_eq!(ports.server, Some(18081));
+        assert_eq!(ports.jpda, Some(18082));
+    }
+
+    /// 验证显式端口优先于派生值。
+    #[test]
+    fn derive_ports_explicit_wins() {
+        let ports = derive_ports(Some(18080), Some(19005), Some(19000))
+            .expect("派生应成功")
+            .expect("端口应存在");
+        assert_eq!(ports.server, Some(19005));
+        assert_eq!(ports.jpda, Some(19000));
+    }
+
+    /// 验证端口溢出被拒绝。
+    #[test]
+    fn derive_ports_rejects_overflow() {
+        assert!(matches!(
+            derive_ports(Some(65534), None, None),
+            Err(UsecaseError::Invalid(_))
+        ));
+        assert!(matches!(
+            derive_ports(Some(65535), None, None),
+            Err(UsecaseError::Invalid(_))
+        ));
     }
 }

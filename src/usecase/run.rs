@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::domain::{Context, Instance, InstanceStatus, RunMode, RunOptions, RunPlan};
+use crate::domain::{Context, Instance, InstanceStatus, RunMode, RunOptions, RunPlan, instance_id};
 use crate::infra::config::{ConfigRepo, PortConfig};
 use crate::infra::{process, tomcat, workspace};
 
@@ -33,6 +33,8 @@ pub struct RunRequest {
 pub struct RunPlanView {
     /// 项目名称。
     pub project: String,
+    /// 实例标识。
+    pub instance_id: String,
     /// 子项名称列表。
     pub items: Vec<String>,
     /// Context 路径列表。
@@ -83,7 +85,9 @@ pub fn resolve(repo: &ConfigRepo, request: &RunRequest) -> Result<RunPlan, Useca
         return Err(UsecaseError::Invalid("端口超出有效范围".into()));
     }
 
-    let workspace = workspace::workspace_dir(&project.name)
+    let item_names: Vec<String> = items.iter().map(|item| item.name.clone()).collect();
+    let instance = instance_id(&project.name, &item_names);
+    let workspace = workspace::workspace_dir(&instance)
         .map_err(|error| UsecaseError::Config(error.to_string()))?;
     ensure_not_running(&workspace)?;
     let occupied = process::check_ports(&runtime.ports);
@@ -131,6 +135,7 @@ pub fn to_view(plan: &RunPlan, contexts: &[Context], workspace: &Path) -> RunPla
     let ports = &plan.runtime.ports;
     RunPlanView {
         project: plan.project.name.clone(),
+        instance_id: plan.instance_id(),
         items: plan.items.iter().map(|item| item.name.clone()).collect(),
         contexts: contexts.iter().map(|context| context.path.clone()).collect(),
         ports: PortConfig {

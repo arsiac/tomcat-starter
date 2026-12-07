@@ -18,6 +18,9 @@ pub struct InstanceState {
     pub pid: Option<u32>,
     /// 项目名称。
     pub project: String,
+    /// 实例标识，旧状态文件缺省时为空。
+    #[serde(default)]
+    pub instance: String,
     /// 已部署子项名称。
     pub items: Vec<String>,
     /// 端口集合。
@@ -55,7 +58,7 @@ pub fn workspace_dir(project: &str) -> io::Result<PathBuf> {
 
 /// 准备工作区：创建目录并复制 Tomcat 配置。
 pub fn prepare(plan: &RunPlan) -> io::Result<PathBuf> {
-    let workspace = workspace_dir(plan.instance_id())?;
+    let workspace = workspace_dir(&plan.instance_id())?;
     fs::create_dir_all(workspace.join("conf"))?;
     for dir in ["logs", "work", "temp"] {
         fs::create_dir_all(workspace.join(dir))?;
@@ -87,7 +90,8 @@ fn copy_dir_contents(source: &Path, target: &Path) -> io::Result<()> {
 pub fn write_instance(instance: &Instance) -> io::Result<()> {
     let state = InstanceState {
         pid: instance.process,
-        project: instance.plan.instance_id().to_string(),
+        project: instance.plan.project.name.clone(),
+        instance: instance.plan.instance_id(),
         items: instance.contexts.iter().map(|c| c.item.name.clone()).collect(),
         ports: PortState {
             http: instance.plan.runtime.ports.http,
@@ -138,7 +142,7 @@ pub fn scan_instances() -> io::Result<Vec<(String, InstanceState)>> {
             continue;
         }
         let project = entry.file_name().to_string_lossy().into_owned();
-        if let Some(state) = read_instance(&entry.path())? {
+        if let Ok(Some(state)) = read_instance(&entry.path()) {
             result.push((project, state));
         }
     }
@@ -194,5 +198,24 @@ mod tests {
     fn workspace_path() {
         let path = workspace_dir("demo").expect("路径应可确定");
         assert!(path.ends_with("demo"));
+    }
+
+    /// 验证旧状态文件缺少 instance 字段时仍可读取。
+    #[test]
+    fn legacy_state_without_instance_field() {
+        let dir = std::env::temp_dir().join(format!("tms-legacy-state-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("临时目录应可创建");
+        fs::write(
+            dir.join("instance.toml"),
+            "pid = 0\nproject = \"demo\"\nitems = []\nmode = \"normal\"\nbackground = false\nstarted_at = 0\nstatus = \"stopped\"\n\n[ports]\nhttp = 8080\nserver = 8005\njpda = 8000\n",
+        )
+        .expect("状态应可写入");
+        let state = read_instance(&dir)
+            .expect("状态应可读")
+            .expect("状态应存在");
+        assert_eq!(state.project, "demo");
+        assert_eq!(state.instance, "");
+        fs::remove_dir_all(dir).ok();
     }
 }

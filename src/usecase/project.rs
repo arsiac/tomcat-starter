@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::PathBuf;
 
+use crate::domain::instance_id;
 use crate::infra::config::{
     locate_project, remove_project as store_remove_project, upsert_project, ConfigRepo, ItemEntry,
     PortConfig, ProjectEntry,
@@ -71,23 +72,37 @@ pub fn rename_project(repo: &mut ConfigRepo, old: &str, new: &str) -> Result<(),
         return Err(UsecaseError::AlreadyExists(new.into()));
     }
 
-    let old_workspace = workspace::workspace_dir(old)
-        .map_err(|error| UsecaseError::Config(error.to_string()))?;
-    let new_workspace = workspace::workspace_dir(new)
-        .map_err(|error| UsecaseError::Config(error.to_string()))?;
-    if let Some(state) = workspace::read_instance(&old_workspace)
+    let instances = workspace::scan_instances()
         .map_err(|error| UsecaseError::Config(error.to_string()))?
-        && state.pid.is_some_and(process::alive)
-    {
-        return Err(UsecaseError::Invalid(format!(
-            "项目 {old} 仍在运行，请先停止"
-        )));
+        .into_iter()
+        .filter(|(_, state)| state.project == old)
+        .map(|(id, state)| {
+            let path = workspace::workspace_dir(&id)
+                .map_err(|error| UsecaseError::Config(error.to_string()))?;
+            Ok((state, path))
+        })
+        .collect::<Result<Vec<_>, UsecaseError>>()?;
+    for (state, _) in &instances {
+        if state.pid.is_some_and(process::alive) {
+            return Err(UsecaseError::Invalid(format!(
+                "项目 {old} 仍在运行，请先停止"
+            )));
+        }
     }
-    if new_workspace.exists() {
-        return Err(UsecaseError::AlreadyExists(format!(
-            "目标工作区已存在: {}",
-            new_workspace.display()
-        )));
+
+    let mut moves = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for (state, path) in instances {
+        let id = instance_id(new, &state.items);
+        let target = workspace::workspace_dir(&id)
+            .map_err(|error| UsecaseError::Config(error.to_string()))?;
+        if !seen.insert(target.clone()) || (target.exists() && target != path) {
+            return Err(UsecaseError::AlreadyExists(format!(
+                "目标工作区已存在: {}",
+                target.display()
+            )));
+        }
+        moves.push((path, target, id));
     }
 
     repo.project_files[file_index].1[entry_index].name = new.to_string();
@@ -95,14 +110,18 @@ pub fn rename_project(repo: &mut ConfigRepo, old: &str, new: &str) -> Result<(),
         entry.name = new.to_string();
     }
 
-    if old_workspace.exists() {
-        fs::rename(&old_workspace, &new_workspace)
+    for (source, target, id) in moves {
+        if !source.exists() || source == target {
+            continue;
+        }
+        fs::rename(&source, &target)
             .map_err(|error| UsecaseError::Config(error.to_string()))?;
-        if let Some(mut state) = workspace::read_instance(&new_workspace)
+        if let Some(mut state) = workspace::read_instance(&target)
             .map_err(|error| UsecaseError::Config(error.to_string()))?
         {
             state.project = new.to_string();
-            workspace::save_state(&new_workspace, &state)
+            state.instance = id;
+            workspace::save_state(&target, &state)
                 .map_err(|error| UsecaseError::Config(error.to_string()))?;
         }
     }
@@ -342,7 +361,8 @@ mod tests {
         let new = format!("tms-rename-ws-new-{}", std::process::id());
         add_project(&mut repo, old.clone(), None).expect("项目应可添加");
         let old_workspace = workspace::workspace_dir(&old).expect("工作区路径应可确定");
-        let new_workspace = workspace::workspace_dir(&new).expect("工作区路径应可确定");
+        let expected_id = instance_id(&new, &[]);
+        let new_workspace = workspace::workspace_dir(&expected_id).expect("工作区路径应可确定");
         let _ = fs::remove_dir_all(&old_workspace);
         let _ = fs::remove_dir_all(&new_workspace);
         fs::create_dir_all(&old_workspace).expect("工作区应可创建");
@@ -359,7 +379,51 @@ mod tests {
             .expect("状态应可读")
             .expect("状态应存在");
         assert_eq!(state.project, new);
+        assert_eq!(state.instance, expected_id);
         fs::remove_dir_all(&new_workspace).ok();
+        fs::remove_dir_all(dir).ok();
+    }
+
+    /// 验证重命名迁移同一项目的多个哈希工作区。
+    #[test]
+    fn rename_project_migrates_multiple_workspaces() {
+        let (dir, mut repo) = temp_repo("rename-multi");
+        let old = format!("tms-rename-multi-old-{}", std::process::id());
+        let new = format!("tms-rename-multi-new-{}", std::process::id());
+        add_project(&mut repo, old.clone(), None).expect("项目应可添加");
+        let item_sets: [&[&str]; 2] = [&["a"], &["b"]];
+        let mut old_workspaces = Vec::new();
+        let mut new_workspaces = Vec::new();
+        for items in item_sets {
+            let names: Vec<String> = items.iter().map(|item| (*item).to_string()).collect();
+            let id = instance_id(&old, &names);
+            let workspace = workspace::workspace_dir(&id).expect("工作区路径应可确定");
+            let _ = fs::remove_dir_all(&workspace);
+            fs::create_dir_all(&workspace).expect("工作区应可创建");
+            let mut content = instance_toml(&old, 0);
+            content = content.replace("items = []", &format!("items = [\"{}\"]", items[0]));
+            fs::write(workspace.join("instance.toml"), content).expect("状态应可写入");
+            old_workspaces.push(workspace);
+
+            let target = instance_id(&new, &names);
+            new_workspaces.push(workspace::workspace_dir(&target).expect("目标路径应可确定"));
+        }
+
+        rename_project(&mut repo, &old, &new).expect("项目应可重命名");
+        for workspace in &old_workspaces {
+            assert!(!workspace.exists());
+        }
+        for (index, workspace) in new_workspaces.iter().enumerate() {
+            assert!(workspace.exists());
+            let state = workspace::read_instance(workspace)
+                .expect("状态应可读")
+                .expect("状态应存在");
+            assert_eq!(state.project, new);
+            assert_eq!(state.items, vec![item_sets[index][0]]);
+        }
+        for workspace in new_workspaces.iter().chain(old_workspaces.iter()) {
+            fs::remove_dir_all(workspace).ok();
+        }
         fs::remove_dir_all(dir).ok();
     }
 

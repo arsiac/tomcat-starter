@@ -9,5 +9,5 @@ pub mod runtime;
 pub use instance::{Instance, InstanceStatus};
 pub use project::{DeployableKind, Item, Project, RuntimeOverride};
 pub use resource::{Jdk, Tomcat};
-pub use run::{Context, RunMode, RunOptions, RunPlan};
+pub use run::{Context, RunMode, RunOptions, RunPlan, instance_id};
 pub use runtime::{PortSet, Runtime};

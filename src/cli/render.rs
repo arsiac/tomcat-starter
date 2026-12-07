@@ -186,6 +186,7 @@ impl TableRow for crate::usecase::InstanceView {
     /// 返回实例状态行。
     fn cells(&self) -> Vec<String> {
         vec![
+            self.id.clone(),
             self.project.clone(),
             self.pid.map(|pid| pid.to_string()).unwrap_or_else(|| "-".into()),
             self.items.join(", "),
