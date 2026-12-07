@@ -189,13 +189,13 @@ impl ConfigRepo {
         project_override: &RuntimeOverride,
         cli_ports: Option<crate::infra::config::PortConfig>,
     ) -> Result<Runtime, ConfigError> {
-        let ports = PortSet::default()
-            .merge(&self.global.default.ports.to_override())
-            .merge(&project_override.ports.unwrap_or_default());
-        let ports = match cli_ports {
-            Some(ref cli) => ports.merge(&cli.to_override()),
-            None => ports,
-        };
+        let mut ports = PortSet::default().merge(&self.global.default.ports.to_override());
+        if let Some(project) = &project_override.ports {
+            ports = ports.merge(project);
+        }
+        if let Some(cli) = &cli_ports {
+            ports = ports.merge(&cli.to_override());
+        }
 
         let jdk_ref = project_override
             .jdk
@@ -412,6 +412,73 @@ mod tests {
             .resolve_runtime(&projects[0].runtime_override, None)
             .expect("运行时应可解析");
         assert_eq!(runtime.jvm_opts.as_deref(), Some("-Xmx256m"));
+        fs::remove_dir_all(dir).ok();
+    }
+
+    /// 验证项目未配置端口时继承全局端口，部分配置时逐字段覆盖。
+    #[test]
+    fn resolve_runtime_merges_ports_without_default_override() {
+        let dir = temp_dir("port-merge");
+        let jdk = dir.join("jdk");
+        let tomcat = dir.join("tomcat");
+        fs::create_dir_all(&jdk).expect("JDK 目录应可创建");
+        fs::create_dir_all(&tomcat).expect("Tomcat 目录应可创建");
+        fs::write(
+            dir.join("config.toml"),
+            "[default]\njdk = \"jdk\"\ntomcat = \"tomcat\"\n[default.ports]\nhttp = 18080\nserver = 18005\njpda = 18000\n",
+        )
+        .expect("配置应可写入");
+        fs::write(
+            dir.join("registry.toml"),
+            format!(
+                "[[jdk]]\nname = \"jdk\"\npath = \"{}\"\n\n[[tomcat]]\nname = \"tomcat\"\npath = \"{}\"\n",
+                jdk.display(),
+                tomcat.display()
+            ),
+        )
+        .expect("注册表应可写入");
+        fs::write(
+            dir.join("projects.toml"),
+            "[[project]]\nname = \"inherit\"\n\n[[project]]\nname = \"partial\"\n[project.ports]\nhttp = 19080\n",
+        )
+        .expect("项目配置应可写入");
+
+        let source = ConfigSource::from_dir(dir.clone());
+        let repo = load(&source).expect("配置应可加载");
+        let projects = repo.build_projects();
+        let inherit = projects
+            .iter()
+            .find(|project| project.name == "inherit")
+            .expect("项目应存在");
+        let partial = projects
+            .iter()
+            .find(|project| project.name == "partial")
+            .expect("项目应存在");
+
+        let runtime = repo
+            .resolve_runtime(&inherit.runtime_override, None)
+            .expect("运行时应可解析");
+        assert_eq!(runtime.ports.http, 18080);
+        assert_eq!(runtime.ports.server, 18005);
+        assert_eq!(runtime.ports.jpda, 18000);
+
+        let runtime = repo
+            .resolve_runtime(&partial.runtime_override, None)
+            .expect("运行时应可解析");
+        assert_eq!(runtime.ports.http, 19080);
+        assert_eq!(runtime.ports.server, 18005);
+        assert_eq!(runtime.ports.jpda, 18000);
+
+        let cli = PortConfig {
+            http: Some(20080),
+            ..Default::default()
+        };
+        let runtime = repo
+            .resolve_runtime(&partial.runtime_override, Some(cli))
+            .expect("运行时应可解析");
+        assert_eq!(runtime.ports.http, 20080);
+        assert_eq!(runtime.ports.server, 18005);
+        assert_eq!(runtime.ports.jpda, 18000);
         fs::remove_dir_all(dir).ok();
     }
 
