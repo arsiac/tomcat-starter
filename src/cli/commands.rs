@@ -84,7 +84,6 @@ pub fn dispatch(
     };
 
     match command {
-        Command::Init => init(&source, yes),
         Command::Config { action } => config_command(action, &source, mode),
         Command::Project { action } => project_command(action, &source, mode, yes),
         Command::Jdk { action } => jdk_command(action, &source, mode, yes),
@@ -353,42 +352,6 @@ fn derive_ports(
         server: Some(server),
         jpda: Some(jpda),
     }))
-}
-
-/// 引导式初始化配置目录。
-fn init(source: &ConfigSource, yes: bool) -> i32 {
-    let files = [&source.global, &source.registry, &source.projects];
-    let existing: Vec<&PathBuf> = files.iter().filter(|path| path.exists()).copied().collect();
-    if !existing.is_empty() && !yes {
-        match Confirm::new("配置文件已存在，是否覆盖？")
-            .with_default(false)
-            .prompt()
-        {
-            Ok(true) => {}
-            Ok(false) => {
-                println!("{}", success("已取消"));
-                return 0;
-            }
-            Err(error) => {
-                eprintln!("{error}");
-                return 1;
-            }
-        }
-    }
-
-    let repo = match load(source) {
-        Ok(repo) => repo,
-        Err(error) => {
-            eprintln!("{error}");
-            return 1;
-        }
-    };
-    if let Err(error) = save_global(&repo).and_then(|_| save_registry(&repo)).and_then(|_| save_projects(&repo)) {
-        eprintln!("{error}");
-        return 1;
-    }
-    println!("配置已初始化: {}", source.dir.display());
-    0
 }
 
 /// 分发配置命令。
@@ -963,5 +926,22 @@ mod tests {
             derive_ports(Some(65535), None, None),
             Err(UsecaseError::Invalid(_))
         ));
+    }
+
+    /// 验证空目录无需 init：加载默认值后首次写盘自动创建目录与文件。
+    #[test]
+    fn save_all_creates_config_files_without_init() {
+        let dir = std::env::temp_dir().join(format!("tms-no-init-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let source = crate::infra::config::ConfigSource::from_dir(dir.clone());
+        let repo = load(&source).expect("空目录应可加载");
+        assert!(repo.projects.is_empty());
+        save_all(&repo).expect("首次写盘应成功");
+        assert!(source.global.exists());
+        assert!(source.registry.exists());
+        assert!(source.projects.exists());
+        let reloaded = load(&source).expect("写盘后应可重新加载");
+        assert!(reloaded.projects.is_empty());
+        std::fs::remove_dir_all(dir).ok();
     }
 }

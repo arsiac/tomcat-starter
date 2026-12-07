@@ -12,7 +12,6 @@ Tomcat 应用启动编排器。管理项目、JDK 与 Tomcat，一键启动一�
 ## 快速上手
 
 ```shell
-tms init
 tms jdk add temurin-17 /path/to/jdk && tms jdk default temurin-17
 tms tomcat add tomcat-9 /path/to/tomcat && tms tomcat default tomcat-9
 tms project add demo
@@ -26,7 +25,6 @@ tms run demo -a
 
 | 命令 | 说明 |
 |------|------|
-| `tms init` | 初始化配置目录 |
 | `tms config show\|path\|validate\|sample` | 查看、校验与生成配置 |
 | `tms project list\|add\|remove\|show\|edit\|enable\|disable` | 项目管理 |
 | `tms project item list\|add\|remove <project>` | 子项管理 |
@@ -44,7 +42,7 @@ tms run demo -a
 
 目录随构建模式变化：debug 用 `.dev/config` 与 `.dev/cache`；release 用 dirs 提供的 XDG 目录（Linux 默认 `$HOME/.config/tms`、`$HOME/.cache/tms`）。
 
-配置文件：`config.toml`（全局默认值）、`registry.toml`（JDK/Tomcat 注册表）、`projects.toml`（项目与子项，可在 `projects.d/` 拆分）。`tms config sample` 输出示例。
+配置文件：`config.toml`（全局默认值）、`registry.toml`（JDK/Tomcat 注册表）、`projects.toml`（项目与子项，可在 `projects.d/` 拆分）。文件缺失时按默认值加载，首次写入自动创建目录与文件；`tms config sample` 输出示例。
 
 ## 部署源
 

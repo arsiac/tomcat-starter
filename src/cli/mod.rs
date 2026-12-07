@@ -42,8 +42,6 @@ pub struct Cli {
 /// 顶层子命令。
 #[derive(Subcommand)]
 pub enum Command {
-    /// 引导式初始化配置
-    Init,
     /// 配置管理
     Config {
         /// 配置操作
