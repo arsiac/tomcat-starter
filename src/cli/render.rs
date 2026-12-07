@@ -117,6 +117,20 @@ impl TableRow for crate::infra::config::ProjectEntry {
     }
 }
 
+/// 项目详情视图，仅在概览之外展示 JVM_OPTS。
+#[derive(Debug, Clone, Serialize)]
+#[serde(transparent)]
+pub struct ProjectDetail(pub crate::infra::config::ProjectEntry);
+
+impl TableRow for ProjectDetail {
+    /// 返回项目详情行。
+    fn cells(&self) -> Vec<String> {
+        let mut cells = self.0.cells();
+        cells.push(self.0.jvm_opts.clone().unwrap_or_else(|| "-".into()));
+        cells
+    }
+}
+
 impl TableRow for crate::infra::config::ItemEntry {
     /// 返回子项概览行。
     fn cells(&self) -> Vec<String> {

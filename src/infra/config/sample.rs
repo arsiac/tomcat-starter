@@ -39,6 +39,7 @@ pub fn sample() -> String {
             jdk: None,
             tomcat: None,
             ports: None,
+            jvm_opts: Some("-Xms256m -Xmx512m".into()),
             items: vec![ItemEntry {
                 name: "web".into(),
                 doc_base: "/opt/wars/demo.war".into(),

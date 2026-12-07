@@ -22,6 +22,8 @@ pub struct RuntimeOverride {
     pub tomcat: Option<String>,
     /// 端口集合覆盖。
     pub ports: Option<PortSet>,
+    /// JVM 参数覆盖。
+    pub jvm_opts: Option<String>,
 }
 
 /// 子项：一个可部署单元。

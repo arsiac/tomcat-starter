@@ -53,6 +53,8 @@ pub struct Runtime {
     pub tomcat_home: PathBuf,
     /// 实例端口集合。
     pub ports: PortSet,
+    /// 最终注入 CATALINA_OPTS 的 JVM 参数。
+    pub jvm_opts: Option<String>,
 }
 
 #[cfg(test)]

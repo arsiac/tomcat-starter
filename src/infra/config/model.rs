@@ -238,6 +238,9 @@ pub struct ProjectEntry {
     /// 项目级端口覆盖。
     #[serde(default)]
     pub ports: Option<PortConfig>,
+    /// 项目级 JVM 参数，启动时注入 CATALINA_OPTS。
+    #[serde(default)]
+    pub jvm_opts: Option<String>,
     /// 子项条目。
     #[serde(default, rename = "item")]
     pub items: Vec<ItemEntry>,

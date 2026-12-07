@@ -176,6 +176,7 @@ impl ConfigRepo {
                         jdk: entry.jdk.clone(),
                         tomcat: entry.tomcat.clone(),
                         ports: entry.ports.map(|ports| ports.to_override()),
+                        jvm_opts: entry.jvm_opts.clone(),
                     },
                 }
             })
@@ -209,6 +210,7 @@ impl ConfigRepo {
             java_home: self.resolve_jdk(jdk_ref)?,
             tomcat_home: self.resolve_tomcat(tomcat_ref)?,
             ports,
+            jvm_opts: project_override.jvm_opts.clone(),
         })
     }
 
@@ -369,6 +371,48 @@ mod tests {
         assert_eq!(items[1].context_path, "/two");
         assert_eq!(items[1].kind(), DeployableKind::Directory);
         assert!(items[1].is_reloadable());
+    }
+
+    /// 验证 jvm_opts 从项目配置传递到最终运行时。
+    #[test]
+    fn jvm_opts_flows_into_runtime() {
+        let dir = temp_dir("jvm-opts");
+        let jdk = dir.join("jdk");
+        let tomcat = dir.join("tomcat");
+        fs::create_dir_all(&jdk).expect("JDK 目录应可创建");
+        fs::create_dir_all(&tomcat).expect("Tomcat 目录应可创建");
+        fs::write(
+            dir.join("config.toml"),
+            "[default]\njdk = \"jdk\"\ntomcat = \"tomcat\"\n",
+        )
+        .expect("配置应可写入");
+        fs::write(
+            dir.join("registry.toml"),
+            format!(
+                "[[jdk]]\nname = \"jdk\"\npath = \"{}\"\n\n[[tomcat]]\nname = \"tomcat\"\npath = \"{}\"\n",
+                jdk.display(),
+                tomcat.display()
+            ),
+        )
+        .expect("注册表应可写入");
+        fs::write(
+            dir.join("projects.toml"),
+            "[[project]]\nname = \"demo\"\njvm_opts = \"-Xmx256m\"\n",
+        )
+        .expect("项目配置应可写入");
+
+        let source = ConfigSource::from_dir(dir.clone());
+        let repo = load(&source).expect("配置应可加载");
+        let projects = repo.build_projects();
+        assert_eq!(
+            projects[0].runtime_override.jvm_opts.as_deref(),
+            Some("-Xmx256m")
+        );
+        let runtime = repo
+            .resolve_runtime(&projects[0].runtime_override, None)
+            .expect("运行时应可解析");
+        assert_eq!(runtime.jvm_opts.as_deref(), Some("-Xmx256m"));
+        fs::remove_dir_all(dir).ok();
     }
 
     /// 验证 projects.d 中同名项目整体覆盖 projects.toml。

@@ -123,11 +123,21 @@ pub fn build_env(plan: &RunPlan, workspace: &Path) -> Vec<(String, OsString)> {
         ),
         ("TITLE".into(), OsString::from(&plan.project.name)),
     ];
+    let mut opts = runtime
+        .jvm_opts
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or_default()
+        .to_string();
     if plan.options.mode == RunMode::Debug {
-        env.push((
-            "CATALINA_OPTS".into(),
-            OsString::from(jpda_opts(runtime.ports.jpda)),
-        ));
+        if !opts.is_empty() {
+            opts.push(' ');
+        }
+        opts.push_str(&jpda_opts(runtime.ports.jpda));
+    }
+    if !opts.is_empty() {
+        env.push(("CATALINA_OPTS".into(), OsString::from(opts)));
     }
     env
 }
@@ -161,9 +171,18 @@ mod tests {
                 java_home: PathBuf::from("/opt/jdk"),
                 tomcat_home: PathBuf::from("/opt/tomcat"),
                 ports: PortSet::default(),
+                jvm_opts: None,
             },
             options: RunOptions::default(),
         }
+    }
+
+    /// 读取运行计划最终注入的 CATALINA_OPTS。
+    fn catalina_opts(plan: &RunPlan) -> Option<String> {
+        build_env(plan, Path::new("/tmp/base"))
+            .into_iter()
+            .find(|(key, _)| key == "CATALINA_OPTS")
+            .map(|(_, value)| value.to_string_lossy().into_owned())
     }
 
     /// 验证 Context 插入与自动部署关闭。
@@ -219,12 +238,40 @@ mod tests {
         );
     }
 
-    /// 验证调试模式加入 CATALINA_OPTS。
+    /// 验证未配置 JVM 参数且非调试时不注入 CATALINA_OPTS。
+    #[test]
+    fn no_opts_no_catalina_env() {
+        assert_eq!(catalina_opts(&plan()), None);
+    }
+
+    /// 验证 JVM 参数注入 CATALINA_OPTS。
+    #[test]
+    fn jvm_opts_env() {
+        let mut plan = plan();
+        plan.runtime.jvm_opts = Some("-Xmx256m".into());
+        assert_eq!(catalina_opts(&plan).as_deref(), Some("-Xmx256m"));
+    }
+
+    /// 验证调试模式在 JVM 参数之后追加 JPDA 参数，不相互覆盖。
+    #[test]
+    fn debug_appends_jpda_to_jvm_opts() {
+        let mut plan = plan();
+        plan.runtime.jvm_opts = Some("-Xmx256m".into());
+        plan.options.mode = RunMode::Debug;
+        let opts = catalina_opts(&plan).expect("调试模式应注入 CATALINA_OPTS");
+        assert!(opts.contains("-Xmx256m"));
+        assert!(opts.contains("-agentlib:jdwp="));
+        assert!(opts.find("-Xmx256m").unwrap() < opts.find("-agentlib:jdwp=").unwrap());
+    }
+
+    /// 验证未配置 JVM 参数时调试模式仍注入 JPDA 参数。
     #[test]
     fn debug_mode_env() {
         let mut plan = plan();
         plan.options.mode = RunMode::Debug;
-        let env = build_env(&plan, Path::new("/tmp/base"));
-        assert!(env.iter().any(|(key, _)| key == "CATALINA_OPTS"));
+        assert_eq!(
+            catalina_opts(&plan).as_deref(),
+            Some(jpda_opts(PortSet::default().jpda).as_str())
+        );
     }
 }

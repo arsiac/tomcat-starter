@@ -36,6 +36,7 @@ pub fn add_project(repo: &mut ConfigRepo, name: String) -> Result<(), UsecaseErr
             jdk: None,
             tomcat: None,
             ports: None,
+            jvm_opts: None,
             items: Vec::new(),
         },
     );

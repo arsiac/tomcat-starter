@@ -48,6 +48,16 @@ tms run demo -a
 
 配置文件：`config.toml`（全局默认值）、`registry.toml`（JDK/Tomcat 注册表）、`projects.toml`（项目与子项，可在 `projects.d/` 拆分）。`tms config sample` 输出示例。
 
+项目级 JVM 参数在 `[[project]]` 下配置，启动/调试时注入 `CATALINA_OPTS`：
+
+```toml
+[[project]]
+name = "demo"
+jvm_opts = "-Xms256m -Xmx512m -Dfile.encoding=UTF-8"
+```
+
+调试模式（`-d`）会在 `jvm_opts` 后追加 JPDA 参数，因此不要在 `jvm_opts` 中重复配置 `-agentlib:jdwp`。可用 `tms project show demo` 查看，`tms run demo --dry-run` 预览最终值。
+
 ## 部署源
 
 `doc_base` 为 war 文件时 `reloadable` 默认关闭，为已编译目录时默认开启（`WEB-INF/classes` 变化后自动重载）。部署源不复制进 Tomcat，`server.xml` 的 `Context docBase` 直接指向原路径。

@@ -41,6 +41,8 @@ pub struct RunPlanView {
     pub ports: PortConfig,
     /// 运行模式。
     pub mode: String,
+    /// 注入 CATALINA_OPTS 的 JVM 参数。
+    pub jvm_opts: Option<String>,
     /// 是否后台运行。
     pub background: bool,
     /// CATALINA_BASE 路径。
@@ -140,6 +142,7 @@ pub fn to_view(plan: &RunPlan, contexts: &[Context], workspace: &Path) -> RunPla
             RunMode::Normal => "normal".into(),
             RunMode::Debug => "debug".into(),
         },
+        jvm_opts: plan.runtime.jvm_opts.clone(),
         background: plan.options.background,
         workspace: workspace.to_path_buf(),
     }

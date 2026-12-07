@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use inquire::{Confirm, MultiSelect, Select};
 
-use crate::cli::render::{failure, render_one, render_rows, success, OutputMode};
+use crate::cli::render::{failure, render_one, render_rows, success, OutputMode, ProjectDetail};
 use crate::infra::config::{
     load, save_global, save_projects, save_registry, ConfigRepo, ConfigSource, PortConfig,
 };
@@ -430,7 +430,11 @@ fn project_command(action: ProjectCommand, source: &ConfigSource, mode: OutputMo
         }
         ProjectCommand::Show { name } => match show_project(&repo, &name) {
             Ok(project) => {
-                render_one(&project, &["名称", "状态", "JDK", "Tomcat", "子项数"], mode);
+                render_one(
+                    &ProjectDetail(project),
+                    &["名称", "状态", "JDK", "Tomcat", "子项数", "JVM_OPTS"],
+                    mode,
+                );
                 0
             }
             Err(error) => report(error),
