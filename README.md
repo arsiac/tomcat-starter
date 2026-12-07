@@ -36,8 +36,6 @@ tms run demo -a
 | `tms clean <project>\|-a` / `doctor` | 清理缓存 / 环境诊断 |
 | `tms completion <shell>` | 生成补全脚本 |
 
-`project`、`project item`、`jdk`、`tomcat` 的 `list`/`remove` 分别支持 `ls`/`rm` 别名。
-
 `run` 选项：`-a` 全部、`-i <item>` 指定子项、`-d` 调试、`-b` 后台、`--http-port/--server-port/--jpda-port` 端口覆盖、`--dry-run` 预览。
 
 全局选项：`-c/--config`、`--json`、`--plain`、`--no-color`、`-y/--yes`、`-v/--verbose`、`-q/--quiet`。
@@ -47,16 +45,6 @@ tms run demo -a
 目录随构建模式变化：debug 用 `.dev/config` 与 `.dev/cache`；release 用 dirs 提供的 XDG 目录（Linux 默认 `$HOME/.config/tms`、`$HOME/.cache/tms`）。
 
 配置文件：`config.toml`（全局默认值）、`registry.toml`（JDK/Tomcat 注册表）、`projects.toml`（项目与子项，可在 `projects.d/` 拆分）。`tms config sample` 输出示例。
-
-项目级 JVM 参数在 `[[project]]` 下配置，启动/调试时注入 `CATALINA_OPTS`：
-
-```toml
-[[project]]
-name = "demo"
-jvm_opts = "-Xms256m -Xmx512m -Dfile.encoding=UTF-8"
-```
-
-调试模式（`-d`）会在 `jvm_opts` 后追加 JPDA 参数，因此不要在 `jvm_opts` 中重复配置 `-agentlib:jdwp`。可用 `tms project show demo` 查看，`tms run demo --dry-run` 预览最终值。
 
 ## 部署源
 

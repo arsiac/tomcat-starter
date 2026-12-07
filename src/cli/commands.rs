@@ -439,8 +439,24 @@ fn project_command(action: ProjectCommand, source: &ConfigSource, mode: OutputMo
             }
             Err(error) => report(error),
         },
-        ProjectCommand::Add { name, jdk, tomcat } => {
-            if let Err(error) = add_project(&mut repo, name.clone()) {
+        ProjectCommand::Add {
+            name,
+            jdk,
+            tomcat,
+            http_port,
+            server_port,
+            jpda_port,
+        } => {
+            let ports = if http_port.is_some() || server_port.is_some() || jpda_port.is_some() {
+                Some(PortConfig {
+                    http: http_port,
+                    server: server_port,
+                    jpda: jpda_port,
+                })
+            } else {
+                None
+            };
+            if let Err(error) = add_project(&mut repo, name.clone(), ports) {
                 return report(error);
             }
             let jdk = jdk.or_else(|| {

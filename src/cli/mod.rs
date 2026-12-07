@@ -161,6 +161,15 @@ pub enum ProjectCommand {
         /// 绑定的 Tomcat
         #[arg(long)]
         tomcat: Option<String>,
+        /// 覆盖 HTTP 端口
+        #[arg(long)]
+        http_port: Option<u16>,
+        /// 覆盖 Server 端口
+        #[arg(long)]
+        server_port: Option<u16>,
+        /// 覆盖 JPDA 端口
+        #[arg(long)]
+        jpda_port: Option<u16>,
     },
     /// 删除项目
     #[command(visible_alias = "rm")]

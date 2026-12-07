@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use crate::infra::config::{
     locate_project, remove_project as store_remove_project, upsert_project, ConfigRepo, ItemEntry,
-    ProjectEntry,
+    PortConfig, ProjectEntry,
 };
 
 use super::error::UsecaseError;
@@ -24,7 +24,11 @@ pub fn list_items(repo: &ConfigRepo, project: &str) -> Result<Vec<ItemEntry>, Us
 }
 
 /// 添加项目。
-pub fn add_project(repo: &mut ConfigRepo, name: String) -> Result<(), UsecaseError> {
+pub fn add_project(
+    repo: &mut ConfigRepo,
+    name: String,
+    ports: Option<PortConfig>,
+) -> Result<(), UsecaseError> {
     if repo.projects.iter().any(|entry| entry.name == name) {
         return Err(UsecaseError::AlreadyExists(name));
     }
@@ -35,7 +39,7 @@ pub fn add_project(repo: &mut ConfigRepo, name: String) -> Result<(), UsecaseErr
             enabled: true,
             jdk: None,
             tomcat: None,
-            ports: None,
+            ports,
             jvm_opts: None,
             items: Vec::new(),
         },
@@ -171,4 +175,38 @@ pub fn remove_item(repo: &mut ConfigRepo, project: &str, name: &str) -> Result<(
         entry.items.retain(|item| item.name != name);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::infra::config::{ConfigSource, load};
+    use std::fs;
+
+    /// 验证添加项目时写入项目级端口，未指定的端口保持未配置。
+    #[test]
+    fn add_project_persists_ports() {
+        let dir = std::env::temp_dir().join(format!("tms-add-ports-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("临时目录应可创建");
+        let source = ConfigSource::from_dir(dir.clone());
+        let mut repo = load(&source).expect("配置应可加载");
+        add_project(
+            &mut repo,
+            "demo".into(),
+            Some(PortConfig {
+                http: Some(18080),
+                ..Default::default()
+            }),
+        )
+        .expect("项目应可添加");
+        let ports = repo.projects[0]
+            .ports
+            .as_ref()
+            .expect("项目端口应已写入");
+        assert_eq!(ports.http, Some(18080));
+        assert_eq!(ports.server, None);
+        assert_eq!(ports.jpda, None);
+        fs::remove_dir_all(dir).ok();
+    }
 }
