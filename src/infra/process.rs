@@ -12,26 +12,26 @@ use super::{platform, tomcat};
 
 /// 启动 catalina 子进程。
 ///
-/// detached 为 true 时创建新进程组，并把输出重定向到工作区日志，
-/// 使后台实例不再占用父终端。
+/// 子进程输出始终写入工作区日志 catalina.out；detached 为 true 时另创建新进程组。
 pub fn spawn(plan: &RunPlan, workspace: &Path, detached: bool) -> io::Result<Child> {
     let script = platform::catalina_script(&plan.runtime.tomcat_home);
     let env = tomcat::build_env(plan, workspace);
     let mut command = Command::new(script);
     command.current_dir(workspace).envs(env).arg("run");
+    redirect_output(&mut command, workspace)?;
     if detached {
-        redirect_output(&mut command, workspace)?;
         detach(&mut command);
     }
     command.spawn()
 }
 
-/// 将子进程的输入输出接到工作区日志，避免后台实例占用当前终端。
+/// 将子进程的输入输出接到工作区日志 catalina.out。
 fn redirect_output(command: &mut Command, workspace: &Path) -> io::Result<()> {
     fs::create_dir_all(workspace.join("logs"))?;
     let log = OpenOptions::new()
         .create(true)
-        .append(true)
+        .write(true)
+        .truncate(true)
         .open(workspace.join("logs/catalina.out"))?;
     command
         .stdin(Stdio::null())
@@ -167,10 +167,10 @@ mod tests {
         assert!(check_ports(&ports).is_empty());
     }
 
-    /// 验证后台输出被重定向到工作区日志。
+    /// 验证子进程输出被重定向到工作区日志。
     #[cfg(unix)]
     #[test]
-    fn detached_output_goes_to_log_file() {
+    fn output_goes_to_log_file() {
         let workspace = std::env::temp_dir().join(format!("tms-redirect-{}", std::process::id()));
         let _ = fs::remove_dir_all(&workspace);
         let mut command = Command::new("sh");
@@ -180,6 +180,24 @@ mod tests {
         let content = fs::read_to_string(workspace.join("logs/catalina.out"))
             .expect("日志文件应可读取");
         assert_eq!(content, "outerr");
+        fs::remove_dir_all(workspace).ok();
+    }
+
+    /// 验证每次启动截断已有 catalina.out。
+    #[cfg(unix)]
+    #[test]
+    fn output_truncates_previous_log() {
+        let workspace = std::env::temp_dir().join(format!("tms-truncate-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&workspace);
+        fs::create_dir_all(workspace.join("logs")).expect("日志目录应可创建");
+        fs::write(workspace.join("logs/catalina.out"), "old").expect("旧日志应可写入");
+        let mut command = Command::new("sh");
+        command.args(["-c", "printf new"]);
+        redirect_output(&mut command, &workspace).expect("重定向应成功");
+        assert!(command.status().expect("子进程应可运行").success());
+        let content = fs::read_to_string(workspace.join("logs/catalina.out"))
+            .expect("日志文件应可读取");
+        assert_eq!(content, "new");
         fs::remove_dir_all(workspace).ok();
     }
 }

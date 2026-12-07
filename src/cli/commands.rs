@@ -91,7 +91,11 @@ pub fn dispatch(
         Command::Tomcat { action } => tomcat_command(action, &source, mode, yes),
         Command::Stop { project } => stop_command(project, yes),
         Command::Status => status_command(mode),
-        Command::Logs { project, follow } => logs_command(project, follow),
+        Command::Logs {
+            project,
+            follow,
+            lines,
+        } => logs_command(project, follow, lines),
         Command::Clean {
             project,
             all,
@@ -174,7 +178,7 @@ fn status_command(mode: OutputMode) -> i32 {
 }
 
 /// 查看日志。
-fn logs_command(target: Option<String>, follow: bool) -> i32 {
+fn logs_command(target: Option<String>, follow: bool, lines: Option<usize>) -> i32 {
     let Some(target) = target.or_else(|| {
         prompt_choice(
             "选择实例",
@@ -187,7 +191,7 @@ fn logs_command(target: Option<String>, follow: bool) -> i32 {
     }) else {
         return report_missing_project();
     };
-    match crate::usecase::logs(&target, follow) {
+    match crate::usecase::logs(&target, follow, lines) {
         Ok(()) => 0,
         Err(error) => report(error),
     }

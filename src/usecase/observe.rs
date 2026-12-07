@@ -33,8 +33,8 @@ pub struct CleanResult {
     pub removed: bool,
 }
 
-/// 读取项目日志。
-pub fn logs(target: &str, follow: bool) -> Result<(), UsecaseError> {
+/// 读取项目日志，只输出工作区的 catalina.out。
+pub fn logs(target: &str, follow: bool, lines: Option<usize>) -> Result<(), UsecaseError> {
     let targets = super::instance::resolve_targets(target)?;
     let [found] = targets.as_slice() else {
         let ids = targets
@@ -46,47 +46,71 @@ pub fn logs(target: &str, follow: bool) -> Result<(), UsecaseError> {
             "{target} 有多个实例，请指定实例 ID: {ids}"
         )));
     };
-    let dir = found.workspace.join("logs");
-    let mut files: Vec<_> = fs::read_dir(&dir)
-        .map_err(to_error)?
-        .filter_map(|entry| entry.ok().map(|e| e.path()))
-        .filter(|path| {
-            path.extension()
-                .is_some_and(|ext| ext == "log" || ext == "txt" || ext == "out")
-        })
-        .collect();
-    files.sort();
-    if files.is_empty() {
-        return Err(UsecaseError::NotFound(format!("{target} 没有日志")));
+    let file = found.workspace.join("logs/catalina.out");
+    if !file.is_file() {
+        return Err(UsecaseError::NotFound(format!(
+            "{target} 没有日志: {}",
+            file.display()
+        )));
     }
-    let mut positions = vec![0u64; files.len()];
-    for (index, file) in files.iter().enumerate() {
-        let content = fs::read_to_string(file).unwrap_or_default();
-        print!("{content}");
-        positions[index] = fs::metadata(file).map(|m| m.len()).unwrap_or(0);
-    }
+    let handle = fs::File::open(&file).map_err(to_error)?;
+    let len = handle.metadata().map_err(to_error)?.len();
+    let mut buffer = Vec::new();
+    handle.take(len).read_to_end(&mut buffer).map_err(to_error)?;
+    let content = String::from_utf8_lossy(&buffer);
+    let output = match lines {
+        Some(count) => tail_lines(&content, count),
+        None => content.as_ref(),
+    };
+    print!("{output}");
     if !follow {
         return Ok(());
     }
+    let mut position = len;
     loop {
         thread::sleep(Duration::from_millis(500));
-        for (index, file) in files.iter().enumerate() {
-            let Ok(mut handle) = fs::File::open(file) else {
-                continue;
-            };
-            let Ok(len) = handle.metadata().map(|m| m.len()) else {
-                continue;
-            };
-            if len > positions[index] {
-                let _ = handle.seek(SeekFrom::Start(positions[index]));
-                let mut buffer = Vec::new();
-                if handle.read_to_end(&mut buffer).is_ok() {
-                    print!("{}", String::from_utf8_lossy(&buffer));
-                }
-                positions[index] = len;
+        let Ok(mut handle) = fs::File::open(&file) else {
+            continue;
+        };
+        let Ok(current) = handle.metadata().map(|m| m.len()) else {
+            continue;
+        };
+        if current < position {
+            position = 0;
+        }
+        if current > position {
+            let _ = handle.seek(SeekFrom::Start(position));
+            let mut buffer = Vec::new();
+            if handle.read_to_end(&mut buffer).is_ok() {
+                print!("{}", String::from_utf8_lossy(&buffer));
+            }
+            position = current;
+        }
+    }
+}
+
+/// 返回文本的最后 count 行，保留原有换行。
+fn tail_lines(content: &str, count: usize) -> &str {
+    if count == 0 {
+        return "";
+    }
+    let bytes = content.as_bytes();
+    let mut end = bytes.len();
+    if end > 0 && bytes[end - 1] == b'\n' {
+        end -= 1;
+    }
+    let mut start = 0;
+    let mut seen = 0;
+    for index in (0..end).rev() {
+        if bytes[index] == b'\n' {
+            seen += 1;
+            if seen == count {
+                start = index + 1;
+                break;
             }
         }
     }
+    &content[start..]
 }
 
 /// 清理缓存目录。
@@ -231,4 +255,30 @@ fn path_check(name: &str, path: &Path) -> CheckResult {
 /// 将 IO 错误转为用例错误。
 fn to_error(error: std::io::Error) -> UsecaseError {
     UsecaseError::Config(error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 验证末尾换行不被额外计为一行。
+    #[test]
+    fn tail_lines_keeps_trailing_newline() {
+        assert_eq!(tail_lines("a\nb\n", 1), "b\n");
+        assert_eq!(tail_lines("a\nb", 1), "b");
+    }
+
+    /// 验证行数超过总行数时返回全文。
+    #[test]
+    fn tail_lines_returns_all_when_count_exceeds_lines() {
+        assert_eq!(tail_lines("a\nb\n", 5), "a\nb\n");
+        assert_eq!(tail_lines("", 1), "");
+    }
+
+    /// 验证多行、空行与 CRLF 换行。
+    #[test]
+    fn tail_lines_handles_multiple_and_crlf() {
+        assert_eq!(tail_lines("a\n\nb\n", 2), "\nb\n");
+        assert_eq!(tail_lines("a\r\nb\r\n", 1), "b\r\n");
+    }
 }

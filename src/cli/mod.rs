@@ -82,6 +82,9 @@ pub enum Command {
         /// 实时跟随
         #[arg(short, long)]
         follow: bool,
+        /// 只输出最后 N 行
+        #[arg(short = 'n', long = "lines", value_name = "N", value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(1..))]
+        lines: Option<usize>,
     },
     /// 清理缓存目录
     Clean {
