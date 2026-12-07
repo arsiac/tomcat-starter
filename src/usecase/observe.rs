@@ -50,7 +50,10 @@ pub fn logs(target: &str, follow: bool) -> Result<(), UsecaseError> {
     let mut files: Vec<_> = fs::read_dir(&dir)
         .map_err(to_error)?
         .filter_map(|entry| entry.ok().map(|e| e.path()))
-        .filter(|path| path.extension().is_some_and(|ext| ext == "log" || ext == "txt"))
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|ext| ext == "log" || ext == "txt" || ext == "out")
+        })
         .collect();
     files.sort();
     if files.is_empty() {

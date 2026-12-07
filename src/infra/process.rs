@@ -1,9 +1,10 @@
 //! 子进程启动与端口预检。
 
+use std::fs::{self, OpenOptions};
 use std::io;
 use std::net::TcpListener;
 use std::path::Path;
-use std::process::{Child, Command, ExitStatus};
+use std::process::{Child, Command, ExitStatus, Stdio};
 
 use crate::domain::{RunPlan, PortSet};
 
@@ -11,16 +12,32 @@ use super::{platform, tomcat};
 
 /// 启动 catalina 子进程。
 ///
-/// detached 为 true 时创建新进程组，使后台实例脱离父终端。
+/// detached 为 true 时创建新进程组，并把输出重定向到工作区日志，
+/// 使后台实例不再占用父终端。
 pub fn spawn(plan: &RunPlan, workspace: &Path, detached: bool) -> io::Result<Child> {
     let script = platform::catalina_script(&plan.runtime.tomcat_home);
     let env = tomcat::build_env(plan, workspace);
     let mut command = Command::new(script);
     command.current_dir(workspace).envs(env).arg("run");
     if detached {
+        redirect_output(&mut command, workspace)?;
         detach(&mut command);
     }
     command.spawn()
+}
+
+/// 将子进程的输入输出接到工作区日志，避免后台实例占用当前终端。
+fn redirect_output(command: &mut Command, workspace: &Path) -> io::Result<()> {
+    fs::create_dir_all(workspace.join("logs"))?;
+    let log = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(workspace.join("logs/catalina.out"))?;
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(log.try_clone()?))
+        .stderr(Stdio::from(log));
+    Ok(())
 }
 
 /// 配置命令脱离当前进程组。
@@ -148,5 +165,21 @@ mod tests {
             jpda: 0,
         };
         assert!(check_ports(&ports).is_empty());
+    }
+
+    /// 验证后台输出被重定向到工作区日志。
+    #[cfg(unix)]
+    #[test]
+    fn detached_output_goes_to_log_file() {
+        let workspace = std::env::temp_dir().join(format!("tms-redirect-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&workspace);
+        let mut command = Command::new("sh");
+        command.args(["-c", "printf out; printf err >&2"]);
+        redirect_output(&mut command, &workspace).expect("重定向应成功");
+        assert!(command.status().expect("子进程应可运行").success());
+        let content = fs::read_to_string(workspace.join("logs/catalina.out"))
+            .expect("日志文件应可读取");
+        assert_eq!(content, "outerr");
+        fs::remove_dir_all(workspace).ok();
     }
 }
